@@ -342,24 +342,29 @@ export default function PropertiesPage() {
             initial={{ opacity: 0, y: 20 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ delay: i * 0.05 }}
-            className={cn("card relative overflow-hidden", !prop.active && "opacity-70 grayscale-[0.6]")}
+            className={cn("card relative overflow-hidden", !prop.active && "ring-2 ring-red-500/70")}
           >
-            {/* Marca d'água do imóvel arquivado */}
-            {!prop.active && (
-              <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center">
-                <span className="-rotate-[16deg] select-none whitespace-nowrap text-[2.75rem] font-black uppercase leading-none tracking-[0.25em] text-slate-900/[0.07]">
-                  Arquivado
-                </span>
-              </div>
-            )}
-            {/* Foto de capa */}
+            {/* Foto de capa — a foto do imóvel arquivado perde a cor e recebe o carimbo */}
             {prop.coverPhoto ? (
               <div className="relative -mx-5 -mt-5 mb-4 h-40 overflow-hidden rounded-t-2xl">
-                <img src={prop.coverPhoto} alt={prop.name} className="w-full h-full object-cover" />
+                <img src={prop.coverPhoto} alt={prop.name}
+                  className={cn("w-full h-full object-cover", !prop.active && "grayscale")} />
                 <div className="absolute inset-0 bg-gradient-to-t from-black/40 to-transparent" />
-                <span className="absolute top-2 right-2 bg-yellow-400 text-yellow-900 text-[10px] font-bold px-2 py-0.5 rounded-full flex items-center gap-1">
+                {!prop.active && (
+                  <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-slate-900/30">
+                    <span className="-rotate-12 select-none rounded-lg bg-red-600 py-2.5 pl-6 pr-4 text-xl font-black uppercase tracking-[0.2em] text-white shadow-xl ring-4 ring-white/80">
+                      Arquivado
+                    </span>
+                  </div>
+                )}
+                <span className="absolute top-2 right-2 z-20 bg-yellow-400 text-yellow-900 text-[10px] font-bold px-2 py-0.5 rounded-full flex items-center gap-1">
                   <Star size={9} fill="currentColor" /> CAPA
                 </span>
+              </div>
+            ) : !prop.active ? (
+              /* Sem foto para carimbar: o aviso vira faixa no topo do cartão */
+              <div className="-mx-5 -mt-5 mb-4 rounded-t-2xl bg-red-600 py-2 text-center text-xs font-black uppercase tracking-[0.3em] text-white">
+                Arquivado
               </div>
             ) : null}
 
@@ -374,10 +379,10 @@ export default function PropertiesPage() {
                 <div className="flex items-center gap-2 justify-between">
                   <h3 className="font-bold text-slate-900 truncate">{prop.name}</h3>
                   <span className={cn(
-                    "text-[10px] px-2 py-0.5 rounded-full font-semibold flex-shrink-0",
-                    prop.active ? "bg-green-100 text-green-700" : "bg-slate-100 text-slate-500"
+                    "text-[10px] px-2 py-0.5 rounded-full font-bold flex-shrink-0 uppercase tracking-wide",
+                    prop.active ? "bg-green-100 text-green-700" : "bg-red-600 text-white"
                   )}>
-                    {prop.active ? "Ativo" : "Inativo"}
+                    {prop.active ? "Ativo" : "Arquivado"}
                   </span>
                 </div>
 
