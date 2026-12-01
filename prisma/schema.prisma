@@ -282,9 +282,7 @@ model PropertyItem {
   roomId     String?
   quantity   Int      @default(1)
   notes      String?
-  // Fotos do item no imovel (JSON [{url, thumb, at}]). A coluna ja existia no
-  // banco de producao com 23 registros preenchidos e estava fora do schema:
-  // sem declara-la, o "db push" do boot falha ou descartaria essas fotos.
+  // JSON: [{ url, thumb, at }] — fotos do item tiradas na casa (ver lib/inventory-photos)
   photos     String   @default("[]")
   createdAt  DateTime @default(now())
   updatedAt  DateTime @updatedAt
