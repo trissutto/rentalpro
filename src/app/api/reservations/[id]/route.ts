@@ -6,6 +6,33 @@ import { createGuestAccess } from "@/lib/guest-access";
 import { calculateReservationQuote, parseReservationStay, PricingError, roundMoney } from "@/lib/pricing";
 import { AGENT_COMMISSION, calculateCollaboratorCommission, CommissionError, parseCommissionRate, syncCommissionLedger } from "@/lib/commission";
 import { assertReservationAvailability, isReservationHoldExpired, lockReservationProperty, reservationMutationError } from "@/lib/reservation-availability";
+import { data as comoData, diferencas, dinheiro, porcentagem, registrarVarios, type CampoAuditado } from "@/lib/audit";
+
+/**
+ * O que vale registrar numa reserva.
+ *
+ * A lista e curta de proposito: `updatedAt` mudando em toda gravacao so faria
+ * ruido, e o historico serve para quem precisa conferir uma divergencia com
+ * hospede ou proprietario — data, valor, situacao e quem alugou.
+ */
+const AUDITADOS: CampoAuditado[] = [
+  { campo: "guestName", rotulo: "Hospede" },
+  { campo: "guestEmail", rotulo: "E-mail" },
+  { campo: "guestPhone", rotulo: "Telefone" },
+  { campo: "guestCount", rotulo: "Numero de hospedes" },
+  { campo: "checkIn", rotulo: "Check-in", formatar: comoData },
+  { campo: "checkOut", rotulo: "Check-out", formatar: comoData },
+  { campo: "nights", rotulo: "Diarias" },
+  { campo: "totalAmount", rotulo: "Valor total", formatar: dinheiro },
+  { campo: "cleaningFee", rotulo: "Taxa de limpeza", formatar: dinheiro },
+  { campo: "commission", rotulo: "Comissao da casa", formatar: dinheiro },
+  { campo: "ownerAmount", rotulo: "Repasse ao proprietario", formatar: dinheiro },
+  { campo: "status", rotulo: "Situacao" },
+  { campo: "collaboratorRate", rotulo: "Taxa do colaborador", formatar: porcentagem },
+  { campo: "collaboratorCommission", rotulo: "Comissao do colaborador", formatar: dinheiro },
+  { campo: "notes", rotulo: "Observacoes" },
+  { campo: "source", rotulo: "Origem" },
+];
 
 const detailInclude = {
   property: { include: { owner: { select: { id: true, name: true } }, pricingRules: { where: { active: true } } } },
@@ -127,6 +154,33 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
       }
       const saved = await tx.reservation.update({ where: { id: params.id }, data, include: detailInclude });
       await syncCommissionLedger(tx, saved.id, user.id);
+
+      // Trilha de auditoria: o antes sai do registro como estava, o depois do
+      // que foi efetivamente gravado — nao do corpo do pedido, que pode mandar
+      // campo que a rota recusou ou recalculou.
+      const registros = diferencas(
+        current as unknown as Record<string, unknown>,
+        saved as unknown as Record<string, unknown>,
+        AUDITADOS,
+        { entity: "reservation", entityId: saved.id, user },
+      );
+      // Colaborador vai pelo nome: um id no historico nao diz nada a quem le.
+      if (saved.collaboratorId !== current.collaboratorId) {
+        const antes = current.collaboratorId
+          ? (await tx.user.findUnique({ where: { id: current.collaboratorId }, select: { name: true } }))?.name ?? null
+          : null;
+        const depois = saved.collaboratorId
+          ? (await tx.user.findUnique({ where: { id: saved.collaboratorId }, select: { name: true } }))?.name ?? null
+          : null;
+        registros.push({
+          entity: "reservation", entityId: saved.id, action: "update", field: "collaboratorId",
+          before: antes, after: depois,
+          summary: `Colaborador: ${antes ?? "sem colaborador"} → ${depois ?? "sem colaborador"}`,
+          user,
+        });
+      }
+      await registrarVarios(tx, registros);
+
       return tx.reservation.findUniqueOrThrow({ where: { id: saved.id }, include: detailInclude });
     }, { maxWait: 5000, timeout: 15000 });
     return NextResponse.json({ reservation: { ...reservation, guestAccess: createGuestAccess(reservation) } }, { headers: responseHeaders });

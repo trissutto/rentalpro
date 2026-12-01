@@ -4,6 +4,17 @@ import { getAuthUser } from "@/lib/auth";
 import { roundMoney } from "@/lib/pricing";
 import { AGENT_COMMISSION } from "@/lib/commission";
 import { GUEST_INCOME_CATEGORIES } from "@/lib/reservation-finance";
+import { diferencas, dinheiro, registrarVarios, type CampoAuditado } from "@/lib/audit";
+
+/** Mexer num lancamento ja conferido e exatamente o que se quer poder auditar. */
+const AUDITADOS_LANCAMENTO: CampoAuditado[] = [
+  { campo: "description", rotulo: "Descricao" },
+  { campo: "amount", rotulo: "Valor", formatar: dinheiro },
+  { campo: "category", rotulo: "Categoria" },
+  { campo: "dueDate", rotulo: "Vencimento" },
+  { campo: "isPaid", rotulo: "Pago" },
+  { campo: "paidAt", rotulo: "Data do pagamento" },
+];
 
 /**
  * Atualização de um lançamento financeiro.
@@ -21,7 +32,10 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
 
   try {
     const body = await req.json();
-    const current = await prisma.financialTransaction.findUnique({ where: { id: params.id }, select: { id: true, category: true } });
+    const current = await prisma.financialTransaction.findUnique({
+      where: { id: params.id },
+      select: { id: true, category: true, description: true, amount: true, dueDate: true, isPaid: true, paidAt: true },
+    });
     if (!current) return NextResponse.json({ error: "Lançamento não encontrado" }, { status: 404 });
     if (current.category === AGENT_COMMISSION) {
       return NextResponse.json({ error: "A comissão do colaborador é baixada no painel de comissões." }, { status: 409 });
@@ -78,6 +92,11 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     if (Object.keys(data).length === 0) return NextResponse.json({ error: "Nada para atualizar" }, { status: 400 });
 
     const transaction = await prisma.financialTransaction.update({ where: { id: params.id }, data });
+
+    await registrarVarios(prisma, diferencas(current, transaction, AUDITADOS_LANCAMENTO, {
+      entity: "financial", entityId: transaction.id, user,
+    }));
+
     return NextResponse.json({ transaction }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
     if (error instanceof SyntaxError) return NextResponse.json({ error: "JSON inválido" }, { status: 400 });

@@ -140,9 +140,19 @@ export function diferencas(
 export const dinheiro = (valor: unknown) =>
   new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(Number(valor) || 0);
 
+/**
+ * Data de calendario (check-in, check-out, vencimento) na trilha.
+ *
+ * Em UTC de proposito: estes campos sao guardados a meia-noite UTC e o dia UTC
+ * e o dia da reserva. Formatar no fuso do servidor faria "04/03 -> 04/03" numa
+ * mudanca real de check-out, e um historico que diz que nada mudou e pior que
+ * nenhum historico.
+ */
 export const data = (valor: unknown) => {
   const quando = valor instanceof Date ? valor : new Date(String(valor));
-  return Number.isNaN(quando.getTime()) ? String(valor) : quando.toLocaleDateString("pt-BR");
+  return Number.isNaN(quando.getTime())
+    ? String(valor)
+    : quando.toLocaleDateString("pt-BR", { timeZone: "UTC" });
 };
 
 export const porcentagem = (valor: unknown) => `${Number(valor) || 0}%`;

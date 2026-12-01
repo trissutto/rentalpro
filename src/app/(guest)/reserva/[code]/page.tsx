@@ -9,7 +9,7 @@ import {
   Calendar, MapPin, Users, CheckCircle2, Clock,
   Home, Phone, MessageCircle, ChevronLeft, AlertCircle,
 } from "lucide-react";
-import { formatDate, formatCurrency, getStatusColor, getStatusLabel, cn } from "@/lib/utils";
+import { cn, formatCurrency, formatDate, formatDay, getStatusColor, getStatusLabel } from "@/lib/utils";
 import Link from "next/link";
 
 interface Reservation {
@@ -151,12 +151,12 @@ export default function ReservationPortalPage() {
         <div className="grid grid-cols-3 gap-3">
           <div className="text-center p-3 bg-green-50 rounded-xl">
             <p className="text-[10px] text-green-600 font-bold uppercase">Check-in</p>
-            <p className="font-bold text-green-700 text-sm mt-1">{formatDate(reservation.checkIn)}</p>
+            <p className="font-bold text-green-700 text-sm mt-1">{formatDay(reservation.checkIn)}</p>
             <p className="text-[10px] text-green-500">a partir das {reservation.property.checkInTime || "14:00"}</p>
           </div>
           <div className="text-center p-3 bg-red-50 rounded-xl">
             <p className="text-[10px] text-red-600 font-bold uppercase">Check-out</p>
-            <p className="font-bold text-red-700 text-sm mt-1">{formatDate(reservation.checkOut)}</p>
+            <p className="font-bold text-red-700 text-sm mt-1">{formatDay(reservation.checkOut)}</p>
             <p className="text-[10px] text-red-400">até as {reservation.property.checkOutTime || "12:00"}</p>
           </div>
           <div className="text-center p-3 bg-slate-100 rounded-xl">

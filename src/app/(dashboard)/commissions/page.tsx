@@ -17,7 +17,7 @@ import {
 import Link from "next/link";
 import toast from "react-hot-toast";
 import { apiRequest, useAuthStore } from "@/hooks/useAuth";
-import { cn, formatCurrency, formatDate } from "@/lib/utils";
+import { cn, formatCurrency, formatDate, formatDay } from "@/lib/utils";
 
 type Status = "NONE" | "FORECAST" | "PAYABLE" | "PAID" | "VOID";
 
@@ -373,7 +373,7 @@ export default function CommissionsPage() {
                   <p className="text-xs text-slate-500 mt-0.5 flex flex-wrap items-center gap-x-3">
                     <span>{item.property.name}</span>
                     <span className="inline-flex items-center gap-1">
-                      <CalendarDays size={11} /> {formatDate(item.checkIn)} – {formatDate(item.checkOut)}
+                      <CalendarDays size={11} /> {formatDay(item.checkIn)} – {formatDay(item.checkOut)}
                     </span>
                     {item.collaborator && <span className="inline-flex items-center gap-1 text-slate-600 font-medium">
                       <UserCheck size={11} /> {item.collaborator.name}

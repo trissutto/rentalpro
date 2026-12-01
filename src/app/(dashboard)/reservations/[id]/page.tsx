@@ -7,10 +7,10 @@ import {
   ChevronLeft, User, Phone, Mail, Calendar, Moon,
   DollarSign, MapPin, FileText, Sparkles, CheckCircle2,
   Clock, AlertTriangle, Loader2, X, FileSignature, MessageCircle,
-  CreditCard, Link2, Copy, Pencil, Save, RefreshCw,
+  CreditCard, Link2, Copy, Pencil, Save, RefreshCw, History,
 } from "lucide-react";
 import { apiRequest, useAuthStore } from "@/hooks/useAuth";
-import { cn, formatCurrency, formatDate, formatDateTime, getStatusColor, getStatusLabel } from "@/lib/utils";
+import { cn, formatCurrency, formatDate, formatDateTime, formatDay, getStatusColor, getStatusLabel } from "@/lib/utils";
 import toast from "react-hot-toast";
 import Link from "next/link";
 import { withGuestAccess } from "@/hooks/useGuestAccess";
@@ -427,11 +427,11 @@ export default function ReservationDetailPage() {
         <div className="grid grid-cols-3 gap-3">
           <div className="text-center p-3 bg-green-50 rounded-xl">
             <p className="text-[10px] text-green-600 font-bold uppercase">Check-in</p>
-            <p className="font-bold text-green-700 text-sm mt-1">{formatDate(reservation.checkIn)}</p>
+            <p className="font-bold text-green-700 text-sm mt-1">{formatDay(reservation.checkIn)}</p>
           </div>
           <div className="text-center p-3 bg-red-50 rounded-xl">
             <p className="text-[10px] text-red-500 font-bold uppercase">Check-out</p>
-            <p className="font-bold text-red-600 text-sm mt-1">{formatDate(reservation.checkOut)}</p>
+            <p className="font-bold text-red-600 text-sm mt-1">{formatDay(reservation.checkOut)}</p>
           </div>
           <div className="text-center p-3 bg-slate-100 rounded-xl">
             <p className="text-[10px] text-slate-500 font-bold uppercase">Diárias</p>
@@ -487,22 +487,56 @@ export default function ReservationDetailPage() {
               {quoteError && <p className="text-sm text-red-600" role="alert">{quoteError}</p>}
               {!financialChange && <p className="text-xs text-slate-500">Alterações cadastrais mantêm os valores atuais da reserva.</p>}
 
-              {/* Preview */}
+              {/*
+                Antes e depois, lado a lado.
+
+                O sistema já recalculava e já exigia confirmar o novo total, mas
+                mostrava só o número novo: quem estava ao telefone com o hóspede
+                não tinha como dizer quanto a mudança custava sem fechar a tela
+                e anotar o valor antigo.
+              */}
               {financialChange && currentPreview && (
-                <div className="p-4 bg-white border border-brand-200 rounded-xl space-y-2">
-                  <p className="text-xs font-bold text-brand-700 mb-2">📊 Novos valores calculados</p>
-                  {[
-                    { label: "Diárias",         value: `${currentPreview.diarias} diária${currentPreview.diarias !== 1 ? "s" : ""}`,         plain: true },
-                    { label: "Total reserva",   value: formatCurrency(currentPreview.totalAmount),  color: "text-slate-900" },
-                    { label: "Taxa limpeza",    value: formatCurrency(currentPreview.cleaningFee),  color: "text-slate-600" },
-                    { label: "Comissão",        value: formatCurrency(currentPreview.commission),   color: "text-red-500" },
-                    { label: "Repasse prop.",   value: formatCurrency(currentPreview.ownerAmount),  color: "text-green-600" },
-                  ].map(({ label, value, color, plain }) => (
-                    <div key={label} className="flex justify-between items-center text-sm">
-                      <span className="text-slate-500">{label}</span>
-                      <span className={cn("font-bold", plain ? "text-slate-700" : color)}>{value}</span>
-                    </div>
-                  ))}
+                <div className="p-4 bg-white border border-brand-200 rounded-xl">
+                  <div className="flex items-baseline justify-between mb-2">
+                    <p className="text-xs font-bold text-brand-700">📊 Antes e depois</p>
+                    {(() => {
+                      const diferenca = currentPreview.totalAmount - Number(reservation.totalAmount);
+                      if (Math.abs(diferenca) < 0.01) return <span className="text-[11px] text-slate-400">o total não muda</span>;
+                      return (
+                        <span className={cn("text-[11px] font-bold", diferenca > 0 ? "text-emerald-600" : "text-rose-600")}>
+                          {diferenca > 0 ? "+" : "−"}{formatCurrency(Math.abs(diferenca))} no total
+                        </span>
+                      );
+                    })()}
+                  </div>
+
+                  <div className="grid grid-cols-[1fr_auto_auto] gap-x-3 gap-y-1.5 items-center text-sm">
+                    <span />
+                    <span className="text-[10px] uppercase tracking-wide text-slate-400 text-right">hoje</span>
+                    <span className="text-[10px] uppercase tracking-wide text-brand-600 text-right font-semibold">fica</span>
+
+                    {[
+                      { label: "Diárias", antes: reservation.nights, depois: currentPreview.diarias, plain: true },
+                      { label: "Total reserva", antes: reservation.totalAmount, depois: currentPreview.totalAmount, color: "text-slate-900" },
+                      { label: "Taxa limpeza", antes: reservation.cleaningFee, depois: currentPreview.cleaningFee, color: "text-slate-600" },
+                      { label: "Comissão", antes: reservation.commission, depois: currentPreview.commission, color: "text-red-500" },
+                      { label: "Repasse prop.", antes: reservation.ownerAmount, depois: currentPreview.ownerAmount, color: "text-green-600" },
+                    ].map(({ label, antes, depois, color, plain }) => {
+                      const mudou = Math.abs(Number(antes) - Number(depois)) >= (plain ? 1 : 0.01);
+                      const mostrar = (valor: number) => plain ? `${valor} diária${valor !== 1 ? "s" : ""}` : formatCurrency(valor);
+                      return (
+                        <div key={label} className="contents">
+                          <span className="text-slate-500">{label}</span>
+                          <span className={cn("text-right tabular-nums", mudou ? "text-slate-400 line-through" : "text-slate-400")}>
+                            {mostrar(Number(antes))}
+                          </span>
+                          <span className={cn("text-right font-bold tabular-nums", plain ? "text-slate-700" : color, !mudou && "opacity-50")}>
+                            {mostrar(Number(depois))}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
                 </div>
               )}
             </div>
@@ -590,7 +624,7 @@ export default function ReservationDetailPage() {
           <div className="space-y-1.5 text-sm text-slate-600">
             <div className="flex items-center gap-2">
               <Calendar size={13} className="text-slate-400" />
-              <span>{formatDate(reservation.cleaning.scheduledDate)}</span>
+              <span>{formatDay(reservation.cleaning.scheduledDate)}</span>
             </div>
             {reservation.cleaning.deadline && (
               <div className="flex items-center gap-2">
@@ -766,9 +800,86 @@ export default function ReservationDetailPage() {
         </div>
       </motion.div>
 
+      {/* O que mudou nesta reserva, desde que foi criada */}
+      {["ADMIN", "TEAM"].includes(user?.role ?? "") && <HistoricoDaReserva reservaId={reservation.id} />}
+
       <p className="text-center text-xs text-slate-300 mb-6">
         Criada em {formatDateTime(reservation.createdAt)}
       </p>
     </div>
+  );
+}
+
+/**
+ * Histórico da reserva.
+ *
+ * Nada registrava quem mudou data, valor ou situação. Em divergência com o
+ * hóspede — "mas eu reservei por outro valor" — não havia a que recorrer.
+ *
+ * Carrega sob demanda, num clique, porque a maioria das visitas ao detalhe da
+ * reserva não precisa do histórico e ele é a maior tabela do sistema.
+ */
+function HistoricoDaReserva({ reservaId }: { reservaId: string }) {
+  const [aberto, setAberto] = useState(false);
+  const [registros, setRegistros] = useState<{
+    id: string; summary: string; userName: string; createdAt: string;
+    field: string | null; before: string | null; after: string | null;
+  }[] | null>(null);
+  const [carregando, setCarregando] = useState(false);
+
+  async function abrir() {
+    setAberto(true);
+    if (registros) return;
+    setCarregando(true);
+    try {
+      const res = await apiRequest(`/api/audit?entity=reservation&entityId=${reservaId}&limit=100`);
+      const dados = await res.json();
+      if (!res.ok) throw new Error(dados.error);
+      setRegistros(dados.registros ?? []);
+    } catch (erro) {
+      toast.error(erro instanceof Error && erro.message ? erro.message : "Erro ao carregar o histórico");
+      setAberto(false);
+    } finally {
+      setCarregando(false);
+    }
+  }
+
+  if (!aberto) {
+    return (
+      <button
+        onClick={abrir}
+        className="w-full mb-6 rounded-2xl border border-dashed border-slate-300 px-4 py-2.5 text-xs font-medium text-slate-600 hover:border-brand-400 hover:text-brand-600 inline-flex items-center justify-center gap-1.5"
+      >
+        <History size={13} /> Ver o que mudou nesta reserva
+      </button>
+    );
+  }
+
+  return (
+    <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} className="card mb-6">
+      <div className="flex items-center justify-between mb-2">
+        <p className="text-xs font-semibold text-slate-400 uppercase">Histórico</p>
+        <button onClick={() => setAberto(false)} className="text-[11px] text-slate-400 hover:text-slate-600">fechar</button>
+      </div>
+
+      {carregando ? (
+        <div className="space-y-2">{[...Array(3)].map((_, i) => <div key={i} className="skeleton h-10 rounded-xl" />)}</div>
+      ) : !registros || registros.length === 0 ? (
+        <p className="py-2 text-sm text-slate-400">
+          Nada mudou desde que a reserva foi criada — ou a alteração é anterior ao registro existir.
+        </p>
+      ) : (
+        <div className="divide-y divide-slate-100">
+          {registros.map((registro) => (
+            <div key={registro.id} className="py-2">
+              <p className="text-sm text-slate-800">{registro.summary}</p>
+              <p className="text-[11px] text-slate-400">
+                {registro.userName} · {formatDateTime(registro.createdAt)}
+              </p>
+            </div>
+          ))}
+        </div>
+      )}
+    </motion.div>
   );
 }

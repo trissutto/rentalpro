@@ -15,8 +15,34 @@ export function formatCurrency(value: number | string): string {
   }).format(num);
 }
 
+/**
+ * Data de um INSTANTE (criação, pagamento), no fuso de quem olha.
+ *
+ * Não serve para data de calendário — veja `formatDay` logo abaixo e o porquê.
+ */
 export function formatDate(date: Date | string, pattern = "dd/MM/yyyy"): string {
   return format(new Date(date), pattern, { locale: ptBR });
+}
+
+/**
+ * DIA de calendário: check-in, check-out, data da faxina, bloqueio.
+ *
+ * Estes campos são guardados à meia-noite UTC e o dia UTC é o dia da reserva —
+ * é assim que todo o servidor compara (`toISOString().slice(0, 10)`).
+ * Formatá-los no fuso de quem olha mostra o dia ANTERIOR em qualquer lugar a
+ * oeste de Greenwich: uma reserva de 19/10 aparecia como 18/10 no Brasil, em
+ * toda tela que mostrava a data por escrito.
+ *
+ * A grade do calendário nunca errou, porque compara instantes em vez de
+ * formatar texto — foi por isso que o erro passou tanto tempo sem aparecer.
+ */
+export function formatDay(date: Date | string, pattern = "dd/MM/yyyy"): string {
+  const quando = new Date(date);
+  if (Number.isNaN(quando.getTime())) return "";
+  // Desloca para o fuso local mantendo o dia UTC, e aí formata com date-fns —
+  // que não tem opção de fuso e sempre usa o local.
+  const comoLocal = new Date(quando.getTime() + quando.getTimezoneOffset() * 60_000);
+  return format(comoLocal, pattern, { locale: ptBR });
 }
 
 export function formatDateTime(date: Date | string): string {

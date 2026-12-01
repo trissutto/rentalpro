@@ -12,8 +12,9 @@ import {
   Moon, DollarSign, FileText, ChevronDown,
   Lock, Unlock, Link, RefreshCw, Trash2,
 } from "lucide-react";
-import { apiRequest } from "@/hooks/useAuth";
-import { cn, formatCurrency, formatDate, getStatusColor, getStatusLabel } from "@/lib/utils";
+import { useRouter } from "next/navigation";
+import { apiRequest, useAuthStore } from "@/hooks/useAuth";
+import { cn, formatCurrency, formatDate, formatDay, getStatusColor, getStatusLabel } from "@/lib/utils";
 import toast from "react-hot-toast";
 
 // Brazilian national holidays (same list as pricing system)
@@ -135,6 +136,8 @@ const MONTHS_PT = [
 ];
 
 export default function CalendarPage() {
+  const router = useRouter();
+  const { user } = useAuthStore();
   // Month-based navigation: we track year + month
   const today = new Date();
   const [viewYear, setViewYear] = useState(today.getFullYear());
@@ -242,6 +245,31 @@ export default function CalendarPage() {
       return ds >= s && ds <= e;
     }) ?? null;
   }
+
+  /**
+
+   * Clique num dia livre do calendario: leva para a nova reserva com o imovel
+
+   * e a data preenchidos. O calendario so mostrava — toda reserva comecava
+
+   * pelo botao Nova, em outra tela, redigitando o que ja estava na frente.
+
+   *
+
+   * Equipe e administracao criam reserva; proprietario, nao.
+
+   */
+
+  function criarReservaNoDia(propertyId: string, day: Date) {
+
+    if (user?.role === "OWNER") return;
+
+    const dia = format(day, "yyyy-MM-dd");
+
+    router.push(`/reservations?novo=1&imovel=${encodeURIComponent(propertyId)}&checkin=${dia}`);
+
+  }
+
 
   function handleBlockCellClick(propertyId: string, day: Date) {
     if (!blockMode) return;
@@ -770,7 +798,11 @@ export default function CalendarPage() {
                             !blockMode && isPackageCell && !isHolidayCell && !isToday(day) && "bg-orange-50/50",
                             !blockMode && isWeekend && !isToday(day) && !isHolidayCell && !isPackageCell && "bg-slate-50/70"
                           )}
-                          onClick={() => blockMode && handleBlockCellClick(property.id, day)}
+                          onClick={() => blockMode
+                            ? handleBlockCellClick(property.id, day)
+                            // Dia livre: abre a nova reserva com imovel e data prontos.
+                            : criarReservaNoDia(property.id, day)}
+                          title={blockMode ? undefined : "Criar reserva neste dia"}
                         >
                           {cleaning && !blockMode && (
                             <div className={cn(
@@ -1157,8 +1189,8 @@ export default function CalendarPage() {
                 <div className="grid grid-cols-2 gap-3">
                   <InfoRow icon={User} label="Hóspede" value={selectedReservation.guestName} />
                   <InfoRow icon={User} label="Pessoas" value={`${selectedReservation.guestCount} hóspedes`} />
-                  <InfoRow icon={Calendar} label="Check-in" value={formatDate(selectedReservation.checkIn)} />
-                  <InfoRow icon={Calendar} label="Check-out" value={formatDate(selectedReservation.checkOut)} />
+                  <InfoRow icon={Calendar} label="Check-in" value={formatDay(selectedReservation.checkIn)} />
+                  <InfoRow icon={Calendar} label="Check-out" value={formatDay(selectedReservation.checkOut)} />
                   <InfoRow icon={Moon} label="Diárias" value={`${selectedReservation.nights} diária${selectedReservation.nights !== 1 ? "s" : ""}`} />
                   <InfoRow icon={DollarSign} label="Total" value={formatCurrency(selectedReservation.totalAmount)} />
                 </div>

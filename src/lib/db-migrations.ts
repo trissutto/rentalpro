@@ -46,6 +46,24 @@ const TABELAS: DbStatement[] = [
     sql: `CREATE INDEX IF NOT EXISTS audit_logs_createdAt_idx ON audit_logs(createdAt)`,
   },
   {
+    label: "date_blocks",
+    sql: `CREATE TABLE IF NOT EXISTS date_blocks (
+      id TEXT NOT NULL PRIMARY KEY,
+      propertyId TEXT NOT NULL,
+      startDate DATETIME NOT NULL,
+      endDate DATETIME NOT NULL,
+      reason TEXT NOT NULL DEFAULT 'Bloqueio',
+      type TEXT NOT NULL DEFAULT 'MANUAL',
+      source TEXT,
+      createdAt DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (propertyId) REFERENCES properties(id) ON DELETE CASCADE ON UPDATE CASCADE
+    )`,
+  },
+  {
+    label: "date_blocks (indice por imovel)",
+    sql: `CREATE INDEX IF NOT EXISTS date_blocks_propertyId_idx ON date_blocks(propertyId)`,
+  },
+  {
     label: "guest_profiles",
     sql: `CREATE TABLE IF NOT EXISTS guest_profiles (
       id TEXT NOT NULL PRIMARY KEY,

@@ -67,7 +67,7 @@ function uiHarness(file, api, user = { id: "admin", role: "ADMIN" }) {
     "next/navigation": { useParams: () => ({ id: "r-test" }), useRouter: () => ({ back() {} }) },
     "@/hooks/useAuth": { apiRequest: api, useAuthStore: () => ({ user }) },
     "@/hooks/useGuestAccess": { withGuestAccess: (url, token) => url + "?access_token=" + token },
-    "@/lib/utils": { cn: (...args) => args.filter(value => typeof value === "string").join(" "), formatCurrency: value => "R$" + value, formatDate: String, formatDateTime: String, getStatusColor: () => "", getStatusLabel: String },
+    "@/lib/utils": { cn: (...args) => args.filter(value => typeof value === "string").join(" "), formatCurrency: value => "R$" + value, formatDate: String, formatDay: String, formatDateTime: String, getStatusColor: () => "", getStatusLabel: String },
     "react-hot-toast": { error: message => errors.push(message), success: message => successes.push(message) },
   }, { confirm: () => true });
   async function flush() {

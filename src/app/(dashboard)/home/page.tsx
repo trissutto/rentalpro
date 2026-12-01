@@ -10,7 +10,7 @@ import {
   Home, DollarSign, CreditCard, Send, Loader2, BellRing,
 } from "lucide-react";
 import toast from "react-hot-toast";
-import { formatCurrency, formatDate, getStatusColor, getStatusLabel } from "@/lib/utils";
+import { formatCurrency, formatDate, formatDay, getStatusColor, getStatusLabel } from "@/lib/utils";
 import { apiRequest } from "@/hooks/useAuth";
 import { useAuthStore } from "@/hooks/useAuth";
 import { cn } from "@/lib/utils";
@@ -299,7 +299,7 @@ export default function DashboardPage() {
                         <span className={cn("text-[10px] font-bold px-2 py-0.5 rounded-full", getStatusColor(res.status))}>
                           {getStatusLabel(res.status)}
                         </span>
-                        <p className="text-[10px] text-slate-400 mt-1">{formatDate(res.checkIn)}</p>
+                        <p className="text-[10px] text-slate-400 mt-1">{formatDay(res.checkIn)}</p>
                       </div>
                     </div>
                   </Link>
@@ -346,7 +346,7 @@ export default function DashboardPage() {
                           <span className={cn("text-[10px] font-bold px-2 py-0.5 rounded-full", getStatusColor(c.status))}>
                             {getStatusLabel(c.status)}
                           </span>
-                          <p className="text-[10px] text-slate-400 mt-1">{formatDate(c.scheduledDate)}</p>
+                          <p className="text-[10px] text-slate-400 mt-1">{formatDay(c.scheduledDate)}</p>
                         </div>
                       </div>
                     </Link>

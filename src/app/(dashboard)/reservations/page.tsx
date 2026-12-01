@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Plus, Search, Filter, X, Calendar, User, DollarSign,
@@ -9,7 +10,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { apiRequest } from "@/hooks/useAuth";
-import { cn, formatCurrency, formatDate, getStatusColor, getStatusLabel } from "@/lib/utils";
+import { cn, formatCurrency, formatDate, formatDay, getStatusColor, getStatusLabel } from "@/lib/utils";
 import toast from "react-hot-toast";
 import { useAuthStore } from "@/hooks/useAuth";
 
@@ -87,6 +88,35 @@ export default function ReservationsPage() {
   const [paymentFilter, setPaymentFilter] = useState("");
   // A busca vai ao servidor; esperar a digitação parar evita uma consulta por tecla.
   const [debouncedSearch, setDebouncedSearch] = useState("");
+
+  /**
+   * Nova reserva vinda do calendario.
+   *
+   * O calendario so mostrava: toda reserva comecava pelo botao Nova, e quem
+   * via o dia livre tinha de reabrir outra tela e redigitar imovel e data. Com
+   * ?novo=1 a tela abre o mesmo modal ja com o imovel e as datas preenchidos.
+   *
+   * Os parametros saem da URL depois de lidos, para F5 nao reabrir o modal e
+   * para o botao de voltar nao cair num estado estranho.
+   */
+  const router = useRouter();
+  const parametros = useSearchParams();
+  const [inicialNova, setInicialNova] = useState<{ propertyId?: string; checkIn?: string; checkOut?: string } | null>(null);
+
+  useEffect(() => {
+    if (parametros.get("novo") !== "1") return;
+    const data = (chave: string) => {
+      const valor = parametros.get(chave) ?? "";
+      return /^\d{4}-\d{2}-\d{2}$/.test(valor) ? valor : undefined;
+    };
+    setInicialNova({
+      propertyId: parametros.get("imovel") ?? undefined,
+      checkIn: data("checkin"),
+      checkOut: data("checkout"),
+    });
+    setShowModal(true);
+    router.replace("/reservations");
+  }, [parametros, router]);
 
   useEffect(() => {
     const id = setTimeout(() => setDebouncedSearch(search.trim()), 350);
@@ -299,7 +329,7 @@ export default function ReservationsPage() {
                   <p className="text-sm text-slate-500 mt-0.5 truncate">{res.property.name}</p>
                   <div className="flex items-center gap-3 mt-2 text-xs text-slate-400">
                     <span className="flex items-center gap-1">
-                      <Calendar size={11} /> {formatDate(res.checkIn)} → {formatDate(res.checkOut)}
+                      <Calendar size={11} /> {formatDay(res.checkIn)} → {formatDay(res.checkOut)}
                     </span>
                     <span className="flex items-center gap-1">
                       <Moon size={11} /> {res.nights}d
@@ -404,11 +434,11 @@ export default function ReservationsPage() {
                 <div className="grid grid-cols-3 gap-2">
                   <div className="text-center p-3 bg-green-50 rounded-xl">
                     <p className="text-[10px] text-green-600 font-semibold">CHECK-IN</p>
-                    <p className="font-bold text-green-700 text-sm mt-1">{formatDate(selectedRes.checkIn)}</p>
+                    <p className="font-bold text-green-700 text-sm mt-1">{formatDay(selectedRes.checkIn)}</p>
                   </div>
                   <div className="text-center p-3 bg-red-50 rounded-xl">
                     <p className="text-[10px] text-red-600 font-semibold">CHECK-OUT</p>
-                    <p className="font-bold text-red-700 text-sm mt-1">{formatDate(selectedRes.checkOut)}</p>
+                    <p className="font-bold text-red-700 text-sm mt-1">{formatDay(selectedRes.checkOut)}</p>
                   </div>
                   <div className="text-center p-3 bg-slate-100 rounded-xl">
                     <p className="text-[10px] text-slate-500 font-semibold">DIÁRIAS</p>
@@ -530,8 +560,9 @@ export default function ReservationsPage() {
           <NewReservationModal
             properties={properties}
             team={team}
-            onClose={() => setShowModal(false)}
-            onCreated={() => { setShowModal(false); loadData(); }}
+            inicial={inicialNova ?? undefined}
+            onClose={() => { setShowModal(false); setInicialNova(null); }}
+            onCreated={() => { setShowModal(false); setInicialNova(null); loadData(); }}
           />
         )}
       </AnimatePresence>
@@ -701,15 +732,21 @@ function BaixaPagamento({ reserva, onFeito }: { reserva: Reservation; onFeito: (
   );
 }
 
-function NewReservationModal({ properties, team, onClose, onCreated }: {
+function NewReservationModal({ properties, team, inicial, onClose, onCreated }: {
+  inicial?: { propertyId?: string; checkIn?: string; checkOut?: string };
   properties: Property[];
   team: TeamMember[];
   onClose: () => void;
   onCreated: () => void;
 }) {
   const [form, setForm] = useState({
-    propertyId: "", guestName: "", guestEmail: "", guestPhone: "", guestCount: 2,
-    checkIn: "", checkOut: "", source: "DIRECT", notes: "",
+    // Vindo do calendario, o imovel e as datas ja chegam escolhidos.
+    propertyId: inicial?.propertyId ?? "", guestName: "", guestEmail: "", guestPhone: "", guestCount: 2,
+    checkIn: inicial?.checkIn ?? "",
+    // Uma diaria por padrao: o clique no calendario marca o dia da entrada, e
+    // deixar a saida vazia faria a cotacao nao calcular.
+    checkOut: inicial?.checkOut ?? (inicial?.checkIn ? diaSeguinte(inicial.checkIn) : ""),
+    source: "DIRECT", notes: "",
     manualTotal: "", collaboratorId: "",
   });
   const [loading, setLoading] = useState(false);
@@ -944,4 +981,11 @@ function NewReservationModal({ properties, team, onClose, onCreated }: {
       </motion.div>
     </div>
   );
+}
+
+/** O dia depois de "AAAA-MM-DD", em UTC para nao escorregar de fuso. */
+function diaSeguinte(dia: string): string {
+  const base = new Date(dia + "T12:00:00Z");
+  base.setUTCDate(base.getUTCDate() + 1);
+  return base.toISOString().slice(0, 10);
 }

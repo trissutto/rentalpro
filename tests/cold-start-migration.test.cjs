@@ -36,10 +36,13 @@ function tabelasDaMigracao() {
   const padrao = /CREATE TABLE IF NOT EXISTS\s+(\w+)\s*\(([\s\S]*?)\n\s*\)/g;
   let achado;
   while ((achado = padrao.exec(fonte)) !== null) {
+    // Linha de restrição (FOREIGN KEY, PRIMARY KEY composta, UNIQUE…) não é
+    // coluna: sem isto, "FOREIGN" apareceria como coluna inexistente no schema.
+    const RESTRICOES = /^(FOREIGN|PRIMARY|UNIQUE|CHECK|CONSTRAINT)$/i;
     const colunas = achado[2]
-      .split(",")
+      .split(/,(?![^(]*\))/)
       .map(linha => linha.trim().split(/\s+/)[0])
-      .filter(nome => /^\w+$/.test(nome));
+      .filter(nome => /^\w+$/.test(nome) && !RESTRICOES.test(nome));
     encontradas.push({ tabela: achado[1], colunas });
   }
   return encontradas;

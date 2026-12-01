@@ -18,7 +18,7 @@ import { ArrowUpRight, CalendarDays, Download, Home, Printer, Receipt, AlertTria
 import Link from "next/link";
 import toast from "react-hot-toast";
 import { apiRequest, useAuthStore } from "@/hooks/useAuth";
-import { cn, formatCurrency, formatDate } from "@/lib/utils";
+import { cn, formatCurrency, formatDate, formatDay } from "@/lib/utils";
 
 interface Proprietario { id: string; name: string; email: string; phone?: string | null }
 
@@ -246,7 +246,7 @@ export default function ExtratoPage() {
                     {reserva.guestName}
                   </Link>
                   <p className="text-[11px] text-slate-400">
-                    {reserva.code} · {reserva.property.name} · {formatDate(reserva.checkIn)}–{formatDate(reserva.checkOut)} · {reserva.nights} diária(s)
+                    {reserva.code} · {reserva.property.name} · {formatDay(reserva.checkIn)}–{formatDay(reserva.checkOut)} · {reserva.nights} diária(s)
                   </p>
                 </div>
                 <Mini rotulo="Bruto" valor={reserva.totalAmount} />
