@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
 import {
@@ -12,10 +12,15 @@ import {
   Zap,
   Gift,
   AlertCircle,
+  CalendarDays,
+  Check,
+  Eraser,
+  X,
 } from "lucide-react";
+import Link from "next/link";
 import { apiRequest } from "@/hooks/useAuth";
 import toast from "react-hot-toast";
-import { cn } from "@/lib/utils";
+import { cn, formatCurrency } from "@/lib/utils";
 
 interface PricingRule {
   id: string;
@@ -312,6 +317,9 @@ export default function PricingPage() {
           {property?.name} · Base R$ {basePrice.toFixed(2)}
         </p>
       </div>
+
+      {/* Preço dia a dia */}
+      <CalendarioDePrecos propertyId={id} base={basePrice} />
 
       {/* Tab selector */}
       <div className="mb-8 bg-slate-100 p-1 rounded-2xl flex gap-1 w-fit">
@@ -918,6 +926,218 @@ export default function PricingPage() {
           </motion.div>
         )}
       </AnimatePresence>
+    </div>
+  );
+}
+
+/**
+ * Calendário de preços: a diária de cada dia, editável no clique.
+ *
+ * O preço vem de regras, e era isso o problema: mexer num feriado específico
+ * obrigava a criar outra regra, com nome, tipo, prioridade e período — para
+ * mudar uma diária.
+ *
+ * O que acontece quando se salva um preço aqui é uma regra de UM DIA, com
+ * prioridade acima de todas as outras. Ela aparece na lista de regras abaixo,
+ * de propósito: é lá que alguém vai procurar quando o preço de um dia não
+ * fizer sentido. Limpar apaga a regra e devolve o dia às regras automáticas.
+ *
+ * Dia reservado ou bloqueado não se edita: mudar o preço de uma diária já
+ * vendida não muda o que foi cobrado, só confunde quem olhar depois.
+ */
+function CalendarioDePrecos({ propertyId, base }: { propertyId: string; base: number }) {
+  const hojeSP = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(new Date());
+  const [mes, setMes] = useState(hojeSP.slice(0, 7));
+  const [dias, setDias] = useState<{
+    dia: string; preco: number; base: number; manual: boolean;
+    situacao: "livre" | "reservado" | "bloqueado";
+    regra: { id: string; nome: string; tipo: string } | null;
+    reservaId?: string; code?: string; hospede?: string;
+  }[]>([]);
+  const [resumo, setResumo] = useState<{ menor: number; maior: number; manuais: number; ocupados: number } | null>(null);
+  const [carregando, setCarregando] = useState(true);
+  const [marcados, setMarcados] = useState<string[]>([]);
+  const [valor, setValor] = useState("");
+  const [salvando, setSalvando] = useState(false);
+
+  const limites = useMemo(() => {
+    const [ano, mesNumero] = mes.split("-").map(Number);
+    const primeiro = new Date(Date.UTC(ano, mesNumero - 1, 1));
+    const ultimo = new Date(Date.UTC(ano, mesNumero, 0));
+    return { de: primeiro.toISOString().slice(0, 10), ate: ultimo.toISOString().slice(0, 10), primeiro };
+  }, [mes]);
+
+  const carregar = useCallback(async () => {
+    setCarregando(true);
+    try {
+      const res = await apiRequest(`/api/pricing/calendar?propertyId=${propertyId}&de=${limites.de}&ate=${limites.ate}`);
+      const dados = await res.json();
+      if (!res.ok) throw new Error(dados.error);
+      setDias(dados.dias ?? []);
+      setResumo(dados.resumo ?? null);
+      setMarcados([]);
+    } catch (erro) {
+      toast.error(erro instanceof Error && erro.message ? erro.message : "Erro ao carregar o calendário");
+    } finally {
+      setCarregando(false);
+    }
+  }, [propertyId, limites]);
+
+  useEffect(() => { carregar(); }, [carregar]);
+
+  function mudarMes(passos: number) {
+    const [ano, mesNumero] = mes.split("-").map(Number);
+    const novo = new Date(Date.UTC(ano, mesNumero - 1 + passos, 1));
+    setMes(novo.toISOString().slice(0, 7));
+  }
+
+  async function aplicar(preco: number | null) {
+    if (!marcados.length) return;
+    setSalvando(true);
+    try {
+      const res = await apiRequest("/api/pricing/calendar", {
+        method: "PUT",
+        body: JSON.stringify({ propertyId, dias: marcados, preco }),
+      });
+      const dados = await res.json();
+      if (!res.ok) throw new Error(dados.error);
+      toast.success(preco === null
+        ? `${dados.alterados} dia(s) devolvido(s) às regras automáticas.`
+        : `${dados.alterados} dia(s) com preço de ${formatCurrency(preco)}.`);
+      setValor("");
+      await carregar();
+    } catch (erro) {
+      toast.error(erro instanceof Error && erro.message ? erro.message : "Não foi possível salvar");
+    } finally {
+      setSalvando(false);
+    }
+  }
+
+  // Alinha o primeiro dia na coluna certa da semana.
+  const vazios = limites.primeiro.getUTCDay();
+  const editaveis = dias.filter(dia => dia.situacao === "livre");
+  const todosMarcados = editaveis.length > 0 && marcados.length === editaveis.length;
+
+  return (
+    <div className="mb-8 bg-white border border-slate-200 rounded-3xl p-5">
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+        <div>
+          <p className="text-sm font-bold text-slate-900 inline-flex items-center gap-1.5">
+            <CalendarDays size={15} /> Preço dia a dia
+          </p>
+          <p className="text-xs text-slate-400">
+            Clique nos dias e ponha o valor. Vira uma regra de um dia, acima de todas as outras.
+          </p>
+        </div>
+        <div className="flex items-center gap-1.5">
+          <button onClick={() => mudarMes(-1)} className="rounded-xl bg-slate-100 px-2.5 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-200">←</button>
+          <input type="month" value={mes} onChange={e => setMes(e.target.value)} className="input-base py-1.5 text-sm w-auto" />
+          <button onClick={() => mudarMes(1)} className="rounded-xl bg-slate-100 px-2.5 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-200">→</button>
+          <Link href="/precos" className="ml-1 text-[11px] text-brand-600 hover:underline whitespace-nowrap">
+            comparar imóveis
+          </Link>
+        </div>
+      </div>
+
+      {resumo && (
+        <p className="text-[11px] text-slate-400 mb-3">
+          diárias de {formatCurrency(resumo.menor)} a {formatCurrency(resumo.maior)} · base {formatCurrency(base)}
+          {resumo.manuais > 0 && ` · ${resumo.manuais} dia(s) com preço à mão`}
+          {resumo.ocupados > 0 && ` · ${resumo.ocupados} dia(s) ocupado(s)`}
+        </p>
+      )}
+
+      {carregando ? (
+        <div className="skeleton h-56 rounded-2xl" />
+      ) : (
+        <>
+          <div className="grid grid-cols-7 gap-1 mb-3">
+            {["dom", "seg", "ter", "qua", "qui", "sex", "sáb"].map(nome => (
+              <span key={nome} className="text-center text-[10px] uppercase tracking-wide text-slate-400 pb-1">{nome}</span>
+            ))}
+            {Array.from({ length: vazios }, (_, i) => <span key={"vazio" + i} />)}
+            {dias.map(dia => {
+              const marcado = marcados.includes(dia.dia);
+              const ocupado = dia.situacao !== "livre";
+              const numero = Number(dia.dia.slice(8));
+              return (
+                <button
+                  key={dia.dia}
+                  disabled={ocupado}
+                  onClick={() => setMarcados(antes => marcado ? antes.filter(d => d !== dia.dia) : [...antes, dia.dia])}
+                  title={[
+                    dia.regra?.nome ?? "preço base",
+                    dia.situacao === "reservado" ? `reservado — ${dia.hospede} (${dia.code})` : null,
+                    dia.situacao === "bloqueado" ? "data bloqueada" : null,
+                  ].filter(Boolean).join(" · ")}
+                  className={cn(
+                    "rounded-xl border px-1 py-1.5 text-center transition",
+                    ocupado
+                      ? dia.situacao === "reservado"
+                        ? "border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed"
+                        : "border-rose-200 bg-rose-50 text-rose-400 cursor-not-allowed"
+                      : marcado
+                        ? "border-brand-500 bg-brand-50 ring-1 ring-brand-400"
+                        : dia.manual
+                          ? "border-amber-300 bg-amber-50 hover:border-amber-400"
+                          : "border-slate-200 hover:border-slate-400",
+                  )}
+                >
+                  <span className="block text-xs font-semibold text-slate-700">{numero}</span>
+                  <span className={cn("block text-[10px] tabular-nums",
+                    dia.manual ? "text-amber-800 font-semibold" : "text-slate-500")}>
+                    {dia.preco.toLocaleString("pt-BR", { maximumFractionDigits: 0 })}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              onClick={() => setMarcados(todosMarcados ? [] : editaveis.map(dia => dia.dia))}
+              className="rounded-xl bg-slate-100 px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-200"
+            >
+              {todosMarcados ? "Desmarcar todos" : "Marcar o mês"}
+            </button>
+
+            {marcados.length > 0 && (
+              <>
+                <span className="text-xs text-slate-500">{marcados.length} dia(s)</span>
+                <input
+                  type="number" min="1" step="10" value={valor}
+                  onChange={e => setValor(e.target.value)}
+                  placeholder="Preço da diária"
+                  className="input-base py-1.5 text-sm w-36"
+                />
+                <button
+                  onClick={() => aplicar(Number(valor.replace(",", ".")))}
+                  disabled={salvando || !(Number(valor.replace(",", ".")) > 0)}
+                  className="btn-primary py-1.5 px-3 text-xs disabled:opacity-50"
+                >
+                  {salvando ? <Loader2 size={12} className="animate-spin" /> : <Check size={12} />}
+                  Aplicar
+                </button>
+                <button
+                  onClick={() => aplicar(null)}
+                  disabled={salvando}
+                  className="inline-flex items-center gap-1 rounded-xl bg-slate-100 px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-200 disabled:opacity-50"
+                  title="Apaga o preço posto à mão e devolve o dia às regras automáticas"
+                >
+                  <Eraser size={12} /> Voltar às regras
+                </button>
+                <button onClick={() => setMarcados([])} className="text-slate-400 hover:text-slate-600"><X size={14} /></button>
+              </>
+            )}
+          </div>
+
+          <div className="mt-3 flex flex-wrap gap-3 text-[11px] text-slate-400">
+            <span className="inline-flex items-center gap-1"><i className="h-3 w-3 rounded bg-amber-50 border border-amber-300" /> preço à mão</span>
+            <span className="inline-flex items-center gap-1"><i className="h-3 w-3 rounded bg-slate-100 border border-slate-300" /> reservado</span>
+            <span className="inline-flex items-center gap-1"><i className="h-3 w-3 rounded bg-rose-50 border border-rose-300" /> bloqueado</span>
+          </div>
+        </>
+      )}
     </div>
   );
 }
