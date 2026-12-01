@@ -23,6 +23,9 @@ export const maxDuration = 60;
 
 const headers = { "Cache-Control": "private, no-store" };
 
+/** Limite estourado dentro da transação, onde a conferência é confiável. */
+class LimiteDeFotos extends Error {}
+
 /** `antes` é o estado em que a casa foi encontrada; `depois`, como foi entregue. */
 type Momento = "antes" | "depois";
 
@@ -94,25 +97,48 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
   const base = `/api/cleanings/${params.id}/photos`;
   const nova = { url: `${base}/${nome}.webp`, thumb: `${base}/${nome}-thumb.webp`, at: new Date().toISOString() };
 
-  // Relê na hora de gravar: duas fotos enviadas juntas não podem apagar uma à outra.
-  const cleaning = await prisma.$transaction(async tx => {
-    const linha = await tx.cleaning.findUniqueOrThrow({
-      where: { id: params.id },
-      select: { photos: true, photosBefore: true },
+  /*
+   * Relê na hora de gravar, por dois motivos:
+   *
+   * · duas fotos enviadas juntas não podem apagar uma à outra;
+   * · o LIMITE tem de ser conferido no mesmo valor em que se escreve. A
+   *   checagem lá em cima serve para recusar cedo e não processar a imagem em
+   *   vão, mas dois envios ao mesmo tempo passariam os dois por ela.
+   */
+  let cleaning;
+  try {
+    cleaning = await prisma.$transaction(async tx => {
+      const linha = await tx.cleaning.findUniqueOrThrow({
+        where: { id: params.id },
+        select: { photos: true, photosBefore: true },
+      });
+      const anteriores = lerFotos(momento === "antes" ? linha.photosBefore : linha.photos);
+      if (anteriores.length >= MAX_FOTOS_POR_ITEM) throw new LimiteDeFotos();
+      return tx.cleaning.update({
+        where: { id: params.id },
+        data: { [campoDoMomento(momento)]: JSON.stringify([...anteriores, nova]) },
+        include: {
+          property: { select: { id: true, name: true } },
+          cleaner: { select: { id: true, name: true } },
+        },
+      });
     });
-    const anteriores = lerFotos(momento === "antes" ? linha.photosBefore : linha.photos);
-    return tx.cleaning.update({
-      where: { id: params.id },
-      data: { [campoDoMomento(momento)]: JSON.stringify([...anteriores, nova]) },
-      include: {
-        property: { select: { id: true, name: true } },
-        cleaner: { select: { id: true, name: true } },
-      },
-    });
-  });
+  } catch (erro) {
+    // O arquivo já está em disco; sem apagar aqui ele viraria lixo órfão —
+    // referenciado por nada e servido por ninguém, mas ocupando o volume.
+    for (const caminho of [nova.url, nova.thumb]) {
+      await unlink(path.join(pasta, path.basename(caminho))).catch(() => {});
+    }
+    if (erro instanceof LimiteDeFotos) {
+      return NextResponse.json({ error: `Limite de ${MAX_FOTOS_POR_ITEM} fotos no ${momento}.` }, { status: 400, headers });
+    }
+    console.error("[limpeza] não foi possível guardar a foto:", erro);
+    return NextResponse.json({ error: "Não foi possível guardar a foto." }, { status: 503, headers });
+  }
 
   return NextResponse.json({ cleaning, photo: nova, momento }, { status: 201, headers });
 }
+
 
 export async function DELETE(req: NextRequest, { params }: { params: { id: string } }) {
   const user = await autorizar(req);

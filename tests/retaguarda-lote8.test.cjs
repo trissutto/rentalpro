@@ -174,20 +174,51 @@ test("conferência torta é recusada e nada é gravado", async t => {
 
 /* ─────────────── fotos do antes e depois (l1) ─────────────── */
 
-test("as fotos da faxina ficam em campos separados: antes e depois", async t => {
+test("o PATCH da limpeza não aceita foto: nem gravar URL, nem apagar sem rastro", async t => {
   const h = await harness(t);
   await h.faxina("f1");
+  await h.prisma.cleaning.update({
+    where: { id: "f1" },
+    data: {
+      photosBefore: JSON.stringify([{ url: "/api/cleanings/f1/photos/a.webp", thumb: "/api/cleanings/f1/photos/a-thumb.webp", at: new Date().toISOString() }]),
+      photos: JSON.stringify([{ url: "/api/cleanings/f1/photos/d.webp", thumb: "/api/cleanings/f1/photos/d-thumb.webp", at: new Date().toISOString() }]),
+    },
+  });
+
+  // Gravar URL arbitrária: a tela depois carregaria isso num <img>.
+  const urlQualquer = await h.atualizar("f1", {
+    photos: [{ url: "http://sitio-de-fora/x.webp", thumb: "http://sitio-de-fora/x.webp", at: new Date().toISOString() }],
+  });
+  assert.equal(urlQualquer.res.status, 400);
+  assert.match(urlQualquer.body.error, /porta de fotos/i);
+
+  // Apagar mandando uma lista menor, sem passar pelo registro de auditoria.
+  const apagandoEscondido = await h.atualizar("f1", { photosBefore: [] });
+  assert.equal(apagandoEscondido.res.status, 400);
+
+  const intacta = await h.prisma.cleaning.findUniqueOrThrow({ where: { id: "f1" } });
   const { lerFotos } = h.load("src/lib/inventory-photos.ts");
+  assert.equal(lerFotos(intacta.photosBefore).length, 1, "nada foi apagado");
+  assert.equal(lerFotos(intacta.photos)[0].url, "/api/cleanings/f1/photos/d.webp", "nenhuma URL de fora entrou");
+  assert.equal(await h.prisma.auditLog.count({ where: { entity: "cleaning" } }), 0, "nem rastro, porque nada aconteceu");
 
-  const antes = [{ url: "/a.webp", thumb: "/a-thumb.webp", at: new Date().toISOString() }];
-  const depois = [{ url: "/d.webp", thumb: "/d-thumb.webp", at: new Date().toISOString() }];
+  // A conferência e a situação continuam passando pelo PATCH.
+  assert.equal((await h.atualizar("f1", { status: "DONE" })).res.status, 200);
+});
 
-  await h.atualizar("f1", { photosBefore: antes, photos: depois });
-
-  const salva = await h.prisma.cleaning.findUniqueOrThrow({ where: { id: "f1" } });
-  assert.equal(lerFotos(salva.photosBefore).length, 1);
-  assert.equal(lerFotos(salva.photosBefore)[0].url, "/a.webp");
-  assert.equal(lerFotos(salva.photos)[0].url, "/d.webp", "o campo histórico `photos` é o depois");
+test("o limite de fotos é conferido no mesmo valor em que se escreve", async t => {
+  const h = await harness(t);
+  const fonte = fs.readFileSync(path.join(root, "src/app/api/cleanings/[id]/photos/route.ts"), "utf8");
+  // Duas fotos enviadas ao mesmo tempo passariam as duas por uma checagem feita
+  // antes da transação.
+  const dentro = fonte.slice(fonte.indexOf("prisma.$transaction"));
+  assert.match(dentro, /anteriores.length >= MAX_FOTOS_POR_ITEM/,
+    "o limite tem de ser conferido dentro da transação");
+  // O bloco que recebe o erro da transação tem de apagar o arquivo do disco.
+  const aposFalha = fonte.slice(fonte.indexOf("} catch (erro) {", fonte.indexOf("prisma.$transaction")));
+  assert.ok(aposFalha.includes("unlink"),
+    "foto recusada depois de escrita tem de sair do disco, senão vira lixo órfão");
+  assert.ok(aposFalha.includes("LimiteDeFotos"), "e o limite responde 400, não 500");
 });
 
 test("a foto de faxina é servida por porta autenticada, não pela pública de /api/files", async t => {

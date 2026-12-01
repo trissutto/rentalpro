@@ -7,7 +7,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import {
   LayoutDashboard, Calendar, Sparkles, Home, DollarSign,
   Users, Settings, Bell, LogOut, ChevronDown, UserCog, Package, DoorOpen, ClipboardList,
-  BarChart2, Receipt, CreditCard, Megaphone, Menu, X, HandCoins, BellRing, FileText, History, CalendarCheck, Tag, TrendingUp,
+  BarChart2, Receipt, CreditCard, Megaphone, Menu, X, HandCoins, BellRing, FileText, History, CalendarCheck, Tag, TrendingUp, Scale, Repeat,
 } from "lucide-react";
 import { apiRequest, useAuthStore } from "@/hooks/useAuth";
 import { cn } from "@/lib/utils";
@@ -68,6 +68,8 @@ const groups: NavGroup[] = [
       { href: "/analytics", icon: BarChart2, label: "Analytics" },
       { href: "/expenses", icon: Receipt, label: "Despesas" },
       { href: "/payments", icon: CreditCard, label: "Parcelamentos" },
+      { href: "/conciliacao", icon: Scale, label: "Conciliação" },
+      { href: "/recorrentes", icon: Repeat, label: "Recorrentes" },
       { href: "/precos", icon: Tag, label: "Preços" },
       { href: "/commissions", icon: HandCoins, label: "Comissões" },
       { href: "/repasses", icon: Receipt, label: "Repasses" },

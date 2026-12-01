@@ -17,7 +17,6 @@ import { prisma } from "@/lib/prisma";
 import { getAuthUser } from "@/lib/auth";
 import { registrar } from "@/lib/audit";
 import { CLEANING_COST, lancamentoDaLimpeza } from "@/lib/cleaning-cost";
-import { lerFotos } from "@/lib/inventory-photos";
 
 const headers = { "Cache-Control": "private, no-store" };
 
@@ -45,7 +44,25 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
 
   try {
     const body = await req.json();
-    const { status, cleanerId, notes, photos, photosBefore, checklist } = body;
+    const { status, cleanerId, notes, checklist } = body;
+
+    /*
+     * Foto NAO entra por aqui, de proposito.
+     *
+     * Eu havia aceitado `photos`/`photosBefore` neste PATCH, e isso abria duas
+     * portas: gravar uma URL qualquer (que a tela depois carrega num <img>) e
+     * APAGAR foto mandando uma lista menor, sem passar pelo registro de
+     * auditoria que a rota de exclusao escreve. Apagar prova sem rastro e
+     * exatamente o que nao pode acontecer.
+     *
+     * Toda alteracao de foto passa por /api/cleanings/[id]/photos, que gera a
+     * URL no servidor e registra a exclusao.
+     */
+    if (body.photos !== undefined || body.photosBefore !== undefined) {
+      return NextResponse.json({
+        error: "As fotos da faxina sao enviadas e removidas pela porta de fotos, nao por aqui.",
+      }, { status: 400, headers });
+    }
 
     const atual = await prisma.cleaning.findUnique({
       where: { id: params.id },
@@ -91,8 +108,6 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     }
 
     if (notes !== undefined) updateData.notes = typeof notes === "string" ? notes.slice(0, 2000) : null;
-    if (photos !== undefined) updateData.photos = JSON.stringify(lerFotos(photos));
-    if (photosBefore !== undefined) updateData.photosBefore = JSON.stringify(lerFotos(photosBefore));
     if (checklist !== undefined) {
       const lida = lerChecklist(checklist);
       if (lida !== null) updateData.checklist = lida;

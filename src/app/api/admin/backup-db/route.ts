@@ -25,7 +25,11 @@ function caminhoDoBanco(): string {
  * arquivo com data no nome.
  */
 export async function GET(req: NextRequest) {
-  const denied = checkCronSecret(new URL(req.url).searchParams.get("secret"));
+  // Aceita o segredo no cabecalho, nao so na URL: URL com segredo aparece em
+  // log de servidor, de proxy e no historico de quem testar no navegador.
+  const denied = checkCronSecret(
+    req.headers.get("x-cron-secret") ?? new URL(req.url).searchParams.get("secret"),
+  );
   if (denied) return denied;
 
   const caminho = caminhoDoBanco();
