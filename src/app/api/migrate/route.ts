@@ -40,6 +40,15 @@ export async function GET(req: NextRequest) {
   await addCol(`ALTER TABLE properties ADD COLUMN checkInTime   TEXT DEFAULT '14:00'`,       "properties.checkInTime");
   await addCol(`ALTER TABLE properties ADD COLUMN checkOutTime  TEXT DEFAULT '12:00'`,       "properties.checkOutTime");
   await addCol(`ALTER TABLE financial_transactions ADD COLUMN propertyId TEXT`,              "financial_transactions.propertyId");
+  await addCol(`ALTER TABLE users ADD COLUMN commissionRate REAL NOT NULL DEFAULT 0`,        "users.commissionRate");
+  await addCol(`ALTER TABLE reservations ADD COLUMN collaboratorId TEXT`,                    "reservations.collaboratorId");
+  await addCol(`ALTER TABLE reservations ADD COLUMN collaboratorRate REAL NOT NULL DEFAULT 0`, "reservations.collaboratorRate");
+  await addCol(`ALTER TABLE reservations ADD COLUMN collaboratorCommission REAL NOT NULL DEFAULT 0`, "reservations.collaboratorCommission");
+  await addCol(`ALTER TABLE financial_transactions ADD COLUMN payeeUserId TEXT`,             "financial_transactions.payeeUserId");
+  await addCol(`ALTER TABLE financial_transactions ADD COLUMN receiptUrl TEXT`,              "financial_transactions.receiptUrl");
+  await addCol(`ALTER TABLE financial_transactions ADD COLUMN receiptAt DATETIME`,           "financial_transactions.receiptAt");
+  await addCol(`ALTER TABLE financial_transactions ADD COLUMN receiptById TEXT`,             "financial_transactions.receiptById");
+  await addCol(`ALTER TABLE property_items ADD COLUMN photos TEXT NOT NULL DEFAULT '[]'`,    "property_items.photos");
 
   // Return a nice HTML page so the result is readable in the browser
   const html = `<!DOCTYPE html>
