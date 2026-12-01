@@ -15,7 +15,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getAuthUser } from "@/lib/auth";
 import { checkCronSecret } from "@/lib/cron-auth";
-import { estadoDoBackup, fazerBackup, HORAS_PARA_RECLAMAR, MANTER } from "@/lib/backup";
+import { estadoDoBackup, fazerBackup, resumoDoBackup, HORAS_PARA_RECLAMAR, MANTER } from "@/lib/backup";
 import { registrar } from "@/lib/audit";
 
 export const maxDuration = 120;
@@ -69,8 +69,7 @@ export async function GET(req: NextRequest) {
       action: "create",
       field: "backup",
       after: resultado.arquivo,
-      summary: `Backup gerado: ${resultado.arquivo} (${Math.round((resultado.bytes ?? 0) / 1024)} KB)`
-        + (resultado.apagados?.length ? `, ${resultado.apagados.length} cópia(s) antiga(s) removida(s)` : ""),
+      summary: resumoDoBackup(resultado),
       user: null,
     });
     return NextResponse.json(resultado, { headers });

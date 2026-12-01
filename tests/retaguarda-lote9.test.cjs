@@ -48,7 +48,7 @@ async function harness(t) {
           return { checkCronSecret: () => cronSecret.valido ? null : NextResponse.json({ error: "Segredo inválido" }, { status: 403 }) };
         }
         if (name === "next/server") return { NextRequest, NextResponse };
-        if (name.startsWith("node:") || ["fs/promises", "path", "crypto", "fs"].includes(name)) return require(name);
+        if (name.startsWith("node:") || ["fs/promises", "path", "crypto", "fs", "date-fns"].includes(name)) return require(name);
         if (name.startsWith("@/")) return load("src/" + name.slice(2) + ".ts");
         if (name.startsWith(".")) return load(path.posix.normalize(path.posix.join(path.posix.dirname(rel), name + ".ts")));
         throw new Error("Unexpected import: " + name);
@@ -67,6 +67,7 @@ async function harness(t) {
   const backup = load("src/app/api/cron/backup/route.ts");
   const recorrentes = load("src/app/api/despesas-recorrentes/route.ts");
   const conciliacao = load("src/app/api/conciliacao/route.ts");
+  const painel = load("src/app/api/dashboard/route.ts");
 
   return {
     prisma, load, databasePath: db.databasePath, cronSecret,
@@ -113,6 +114,10 @@ async function harness(t) {
     async verConciliacao() {
       const res = await conciliacao.GET(pedido("/api/conciliacao"));
       return { res, body: await res.json() };
+    },
+    /** Abre o painel. A copia que ele dispara sai sem `await`, de proposito. */
+    async abrirPainel() {
+      return { res: await painel.GET(pedido("/api/dashboard")) };
     },
   };
 }
@@ -332,6 +337,78 @@ test("backup automático que falha não derruba quem o chamou", async t => {
     "a trava é devolvida mesmo quando a cópia falha");
   const falha = await h.prisma.setting.findUnique({ where: { key: lib.CHAVE_ULTIMA_FALHA } });
   assert.ok(falha, "e fica registrada: o painel mostra o backup como atrasado");
+});
+
+test("falha não vira laço: a espera conta a tentativa, não o sucesso", async t => {
+  const h = await harness(t);
+  const lib = h.load("src/lib/backup.ts");
+
+  let tentativas = 0;
+  const quebrado = {
+    setting: h.prisma.setting,
+    $executeRawUnsafe: async () => { tentativas++; throw new Error("disco cheio"); },
+  };
+
+  assert.equal((await lib.backupAutomatico(quebrado))?.ok, false);
+  assert.equal(tentativas, 1);
+
+  // A janela de 20 horas conta do último SUCESSO, e com o disco cheio não há
+  // sucesso nenhum: ela nunca fecharia e cada visita ao painel tentaria uma
+  // cópia nova — num banco grande, um VACUUM por pedido.
+  assert.equal(await lib.backupAutomatico(quebrado), null);
+  assert.equal(await lib.backupAutomatico(quebrado), null);
+  assert.equal(tentativas, 1, "a tentativa que falhou também segura a próxima");
+
+  // Passada a hora, tenta de novo: um erro passageiro não custa o dia inteiro.
+  const depois = new Date(Date.now() + 61 * 60_000);
+  assert.equal((await lib.backupAutomatico(quebrado, depois))?.ok, false);
+  assert.equal(tentativas, 2);
+});
+
+test("a cópia automática aparece na auditoria, igual à da rotina", async t => {
+  const h = await harness(t);
+  const lib = h.load("src/lib/backup.ts");
+  t.after(() => fs.rmSync(lib.pastaDeBackups(), { recursive: true, force: true }));
+
+  await lib.backupAutomatico(h.prisma);
+
+  const linhas = await h.prisma.auditLog.findMany({ where: { entity: "settings", entityId: "backup" } });
+  assert.equal(linhas.length, 1, "backup que ninguém vê acontecer não serve de prova de nada");
+  assert.match(linhas[0].summary, /Backup gerado: rentalpro-/);
+  assert.match(linhas[0].summary, /automático/);
+});
+
+test("só a visita do administrador dispara a cópia pelo painel", async t => {
+  const h = await harness(t);
+  const lib = h.load("src/lib/backup.ts");
+  t.after(() => fs.rmSync(lib.pastaDeBackups(), { recursive: true, force: true }));
+
+  const tentou = () => h.prisma.setting.count({ where: { key: lib.CHAVE_ULTIMA_TENTATIVA } });
+
+  // Copiar o banco é operação de dono do sistema. A visita de um proprietário
+  // não pode fazer o servidor trabalhar, mesmo que a janela limite o estrago.
+  h.as({ id: "dono", role: "OWNER", name: "Synthetic Dono" });
+  assert.equal((await h.abrirPainel()).res.status, 200);
+  assert.equal(await tentou(), 0, "proprietário abre o painel e não dispara nada");
+
+  h.as({ id: "equipe", role: "TEAM", name: "Synthetic Equipe" });
+  assert.equal((await h.abrirPainel()).res.status, 200);
+  assert.equal(await tentou(), 0);
+
+  h.as({ id: "admin", role: "ADMIN", name: "Synthetic Admin" });
+  assert.equal((await h.abrirPainel()).res.status, 200);
+
+  // A rota responde antes de a cópia terminar. Esperar aqui não é dormir: a
+  // biblioteca guarda a cópia em andamento e devolve a MESMA promessa a quem
+  // chamar de novo, então este await é exatamente a cópia que o painel
+  // disparou. Se ela já acabou, esta chamada cai na espera entre tentativas e
+  // volta null — nos dois casos, daqui para baixo o arquivo já existe.
+  await lib.backupAutomatico(h.prisma);
+
+  assert.equal(await tentou(), 1, "e quem administra abre o painel todo dia — é a premissa");
+  assert.equal(
+    fs.readdirSync(lib.pastaDeBackups()).filter(n => /^rentalpro-.+\.db$/.test(n)).length, 1,
+  );
 });
 
 /* ───────────────── despesas recorrentes (b5) ───────────────── */

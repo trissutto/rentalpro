@@ -23,10 +23,12 @@
 import { mkdir, readdir, stat, unlink } from "fs/promises";
 import path from "path";
 import type { Prisma } from "@prisma/client";
+import { registrar } from "./audit";
 
 export const CHAVE_ULTIMO_BACKUP = "backup_ultimo";
 export const CHAVE_ULTIMA_FALHA = "backup_ultima_falha";
 export const CHAVE_TRAVA = "backup_em_andamento";
+export const CHAVE_ULTIMA_TENTATIVA = "backup_ultima_tentativa";
 
 /** Quantas cópias locais manter. */
 export const MANTER = 7;
@@ -42,6 +44,12 @@ export interface ResultadoBackup {
   erro?: string;
   /** Quanto tempo passou desde o backup anterior, em horas. */
   desdeOUltimo?: number | null;
+}
+
+/** Uma linha de auditoria que diz o que a cópia produziu, não só que rodou. */
+export function resumoDoBackup(resultado: ResultadoBackup): string {
+  return `Backup gerado: ${resultado.arquivo} (${Math.round((resultado.bytes ?? 0) / 1024)} KB)`
+    + (resultado.apagados?.length ? `, ${resultado.apagados.length} cópia(s) antiga(s) removida(s)` : "");
 }
 
 /** Caminho do arquivo SQLite, a partir da DATABASE_URL. */
@@ -144,6 +152,18 @@ export const HORAS_PARA_AUTOMATICO = 20;
 /** Trava considerada abandonada: processo que morreu no meio da cópia. */
 const MINUTOS_DE_TRAVA = 15;
 
+/**
+ * Intervalo mínimo entre TENTATIVAS, deu certo ou não.
+ *
+ * A janela de 20 horas conta do último SUCESSO. Com o disco cheio não há
+ * sucesso nenhum, então ela nunca fecha e cada visita ao painel tentaria uma
+ * cópia nova — num banco grande, um VACUUM por pedido. Contar a tentativa
+ * resolve isso: na falha o sistema espera uma hora antes de tentar de novo,
+ * que é curto para não custar o backup do dia por um erro passageiro e longo
+ * o bastante para não virar laço.
+ */
+const MINUTOS_PARA_RETENTAR = 60;
+
 /** Uma cópia por processo de cada vez, sem esperar o pedido que a disparou. */
 let emAndamento: Promise<ResultadoBackup | null> | null = null;
 
@@ -171,6 +191,21 @@ export async function backupAutomatico(
 
   emAndamento = (async () => {
     try {
+      // Tentativa antes de sucesso, de propósito: é a tentativa que custa
+      // disco e tempo, e é só ela que não depende de a cópia ter dado certo.
+      const tentativa = await tx.setting.findUnique({ where: { key: CHAVE_ULTIMA_TENTATIVA } });
+      if (tentativa?.value) {
+        let quando = NaN;
+        try {
+          quando = Date.parse(JSON.parse(tentativa.value).em ?? "");
+        } catch {
+          quando = NaN;
+        }
+        if (Number.isFinite(quando) && agora.getTime() - quando < MINUTOS_PARA_RETENTAR * 60_000) {
+          return null;
+        }
+      }
+
       const estado = await estadoDoBackup(tx, agora);
       if (estado.horasSemBackup !== null && estado.horasSemBackup < HORAS_PARA_AUTOMATICO) return null;
 
@@ -201,7 +236,27 @@ export async function backupAutomatico(
       }
 
       try {
-        return await fazerBackup(tx, agora);
+        const marca = JSON.stringify({ em: agora.toISOString() });
+        await tx.setting.upsert({
+          where: { key: CHAVE_ULTIMA_TENTATIVA },
+          create: { key: CHAVE_ULTIMA_TENTATIVA, value: marca },
+          update: { value: marca },
+        });
+        const resultado = await fazerBackup(tx, agora);
+        // Toda cópia aparece na auditoria, venha da rotina ou do uso: um
+        // backup que ninguém vê acontecer não serve de prova de nada.
+        if (resultado.ok) {
+          await registrar(tx, {
+            entity: "settings",
+            entityId: "backup",
+            action: "create",
+            field: "backup",
+            after: resultado.arquivo ?? null,
+            summary: resumoDoBackup(resultado) + " (automático, disparado pelo uso)",
+            user: null,
+          });
+        }
+        return resultado;
       } finally {
         await tx.setting.deleteMany({ where: { key: CHAVE_TRAVA } }).catch(() => {});
       }

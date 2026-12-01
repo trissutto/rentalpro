@@ -12,10 +12,16 @@ export async function GET(req: NextRequest) {
   // administra as reservas, e isso serve de relógio melhor do que uma tarefa
   // agendada num computador que fica desligado.
   //
+  // Só a visita do ADMINISTRADOR dispara. Copiar o banco é operação de dono do
+  // sistema, e deixar que a visita de um proprietário a dispare seria dar a um
+  // perfil de fora o poder de fazer o servidor trabalhar — ainda que a janela
+  // e a trava limitem o estrago. Quem administra abre o painel todo dia, que é
+  // justamente a premissa de usar o uso como relógio.
+  //
   // Sem `await` de propósito: a cópia leva segundos e o painel não espera por
   // ela. `backupAutomatico` nunca lança, mas o catch fica aqui de qualquer
   // forma — promessa solta que rejeita derruba o processo no Node.
-  void backupAutomatico(prisma).catch(() => {});
+  if (user.role === "ADMIN") void backupAutomatico(prisma).catch(() => {});
 
   const today = new Date();
   const todayStart = startOfDay(today);
