@@ -26,6 +26,7 @@ import {
 import { CLEANING_COST } from "@/lib/cleaning-cost";
 import { registrar, dinheiro } from "@/lib/audit";
 import { roundMoney } from "@/lib/pricing";
+import { FechamentoError } from "@/lib/fechamento";
 
 const headers = { "Cache-Control": "private, no-store" };
 
@@ -156,6 +157,9 @@ export async function POST(req: NextRequest) {
       total: roundMoney(novos.reduce((soma, linha) => soma + linha.valor, 0)),
     }, { headers });
   } catch (error) {
+    // Mes fechado recusa com a mesma clareza do resto: o erro tem de chegar na
+    // tela dizendo ate quando esta fechado, nao virar 503.
+    if (error instanceof FechamentoError) return NextResponse.json({ error: error.message }, { status: error.status, headers });
     if (error instanceof RepasseError) return NextResponse.json({ error: error.message }, { status: error.status, headers });
     if (error instanceof SyntaxError) return NextResponse.json({ error: "JSON inválido" }, { status: 400, headers });
     console.error("Erro ao pagar repasses:", error);

@@ -21,6 +21,7 @@ import type { Prisma } from "@prisma/client";
 import { CLEANING_COST } from "./cleaning-cost";
 import { GUEST_INCOME_CATEGORIES } from "./reservation-finance";
 import { roundMoney } from "./pricing";
+import { assertAberto } from "./fechamento";
 
 export const OWNER_REPASSE = "OWNER_REPASSE";
 
@@ -238,6 +239,10 @@ export async function pagarRepasses(
   if (semBeneficiario.length) {
     throw new RepasseError("Há pagamento sem beneficiário definido. Designe a diarista antes de pagar.", 422);
   }
+
+  // Baixar um repasse com data dentro de mes fechado mudaria um relatorio ja
+  // entregue. A trava fica aqui, no caminho unico de baixa, e nao em cada rota.
+  await assertAberto(tx, { paidAt: input.paidAt ?? null, createdAt: null }, "registrar este pagamento");
 
   const quando = input.paidAt ?? new Date();
   const nota = input.notes?.trim().slice(0, 500);

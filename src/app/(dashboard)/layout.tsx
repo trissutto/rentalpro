@@ -7,7 +7,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import {
   LayoutDashboard, Calendar, Sparkles, Home, DollarSign,
   Users, Settings, Bell, LogOut, ChevronDown, UserCog, Package, DoorOpen, ClipboardList,
-  BarChart2, Receipt, CreditCard, Megaphone, Menu, X, HandCoins, BellRing, FileText, History, CalendarCheck, Tag,
+  BarChart2, Receipt, CreditCard, Megaphone, Menu, X, HandCoins, BellRing, FileText, History, CalendarCheck, Tag, TrendingUp,
 } from "lucide-react";
 import { apiRequest, useAuthStore } from "@/hooks/useAuth";
 import { cn } from "@/lib/utils";
@@ -35,7 +35,7 @@ interface NavGroup {
  * e dele, e nunca pagamento de faxina. Sem esta lista, a tela existiria e nao
  * teria como chegar nela.
  */
-const PARA_PROPRIETARIO = ["/repasses", "/extrato"];
+const PARA_PROPRIETARIO = ["/repasses", "/extrato", "/relatorios"];
 
 const topItems: NavItem[] = [
   { href: "/home", icon: LayoutDashboard, label: "Painel" },
@@ -71,6 +71,7 @@ const groups: NavGroup[] = [
       { href: "/commissions", icon: HandCoins, label: "Comissões" },
       { href: "/repasses", icon: Receipt, label: "Repasses" },
       { href: "/extrato", icon: FileText, label: "Extrato do dono" },
+      { href: "/relatorios", icon: TrendingUp, label: "Relatórios" },
       { href: "/auditoria", icon: History, label: "Auditoria" },
     ],
   },

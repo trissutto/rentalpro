@@ -16,6 +16,7 @@
  */
 import type { Prisma } from "@prisma/client";
 import { roundMoney } from "./pricing";
+import { assertAberto } from "./fechamento";
 
 export const AGENT_COMMISSION = "AGENT_COMMISSION";
 
@@ -168,6 +169,10 @@ export async function payCommission(
     } });
   }
   if (!entry) throw new CommissionError("Não foi possível lançar a comissão da reserva " + reservation.code + ".", 503);
+
+  // Mesma trava do repasse: comissao com data em mes fechado mexeria num
+  // relatorio ja entregue.
+  await assertAberto(tx, { paidAt: input.paidAt ?? null, createdAt: null }, "registrar esta comissao");
 
   const note = input.notes?.trim().slice(0, 500);
   const marca = devida ? "" : " — ADIANTAMENTO (hóspede ainda não quitou)";

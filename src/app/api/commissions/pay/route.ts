@@ -14,6 +14,7 @@ import { getAuthUser } from "@/lib/auth";
 import { CommissionError, payCommission } from "@/lib/commission";
 import { roundMoney } from "@/lib/pricing";
 import { registrar, dinheiro } from "@/lib/audit";
+import { FechamentoError } from "@/lib/fechamento";
 
 const headers = { "Cache-Control": "private, no-store" };
 
@@ -74,6 +75,9 @@ export async function POST(req: NextRequest) {
       total: roundMoney(settled.reduce((sum, result) => sum + result.amount, 0)),
     }, { headers });
   } catch (error) {
+    // Mes fechado recusa com a mesma clareza do resto: o erro tem de chegar na
+    // tela dizendo ate quando esta fechado, nao virar 503.
+    if (error instanceof FechamentoError) return NextResponse.json({ error: error.message }, { status: error.status, headers });
     if (error instanceof CommissionError) return NextResponse.json({ error: error.message }, { status: error.status, headers });
     if (error instanceof SyntaxError) return NextResponse.json({ error: "JSON inválido" }, { status: 400, headers });
     return NextResponse.json({ error: "Não foi possível registrar o pagamento da comissão." }, { status: 503, headers });

@@ -5,6 +5,7 @@ import { roundMoney } from "@/lib/pricing";
 import { AGENT_COMMISSION } from "@/lib/commission";
 import { GUEST_INCOME_CATEGORIES } from "@/lib/reservation-finance";
 import { diferencas, dinheiro, registrarVarios, type CampoAuditado } from "@/lib/audit";
+import { assertAberto, FechamentoError } from "@/lib/fechamento";
 
 /** Mexer num lancamento ja conferido e exatamente o que se quer poder auditar. */
 const AUDITADOS_LANCAMENTO: CampoAuditado[] = [
@@ -34,7 +35,7 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     const body = await req.json();
     const current = await prisma.financialTransaction.findUnique({
       where: { id: params.id },
-      select: { id: true, category: true, description: true, amount: true, dueDate: true, isPaid: true, paidAt: true },
+      select: { id: true, category: true, description: true, amount: true, dueDate: true, isPaid: true, paidAt: true, createdAt: true },
     });
     if (!current) return NextResponse.json({ error: "Lançamento não encontrado" }, { status: 404 });
     if (current.category === AGENT_COMMISSION) {
@@ -91,6 +92,10 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     }
     if (Object.keys(data).length === 0) return NextResponse.json({ error: "Nada para atualizar" }, { status: 400 });
 
+    // Mes conferido nao se altera: o relatorio ja foi entregue, e mexer agora
+    // faz o de hoje discordar do que o proprietario tem na mao.
+    await assertAberto(prisma, current, "corrigir este lancamento");
+
     const transaction = await prisma.financialTransaction.update({ where: { id: params.id }, data });
 
     await registrarVarios(prisma, diferencas(current, transaction, AUDITADOS_LANCAMENTO, {
@@ -99,6 +104,7 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
 
     return NextResponse.json({ transaction }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
+    if (error instanceof FechamentoError) return NextResponse.json({ error: error.message }, { status: error.status });
     if (error instanceof SyntaxError) return NextResponse.json({ error: "JSON inválido" }, { status: 400 });
     return NextResponse.json({ error: "Erro ao atualizar" }, { status: 500 });
   }
