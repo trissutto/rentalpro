@@ -164,6 +164,44 @@ test("avisos são listados, contados e marcados como lidos", async t => {
   assert.equal((await h.marcarAvisos({ todos: true })).body.marcados, 0);
 });
 
+test("aviso de segurança é só do administrador, na leitura e na baixa", async t => {
+  const h = await harness(t);
+  await h.prisma.notification.create({ data: { id: "op1", type: "PAYMENT_REVIEW", title: "Pagamento requer conferência", message: "Reserva RAAA1111", data: JSON.stringify({ reservationId: "r001" }) } });
+  await h.prisma.notification.create({ data: { id: "seg1", type: "ADMIN_RECOVERY", title: "Acesso recuperado", message: "Conta sintética", data: JSON.stringify({ ip: "203.0.113.9", anterior: { role: "OWNER" } }) } });
+
+  // Administrador vê os dois.
+  const comoAdmin = await h.listarAvisos();
+  assert.equal(comoAdmin.body.avisos.length, 2);
+  assert.equal(comoAdmin.body.naoLidos, 2);
+
+  h.as({ id: "equipe", role: "TEAM", name: "Synthetic Equipe", email: "equipe@example.test" });
+  const comoEquipe = await h.listarAvisos();
+  assert.deepEqual(comoEquipe.body.avisos.map(a => a.id), ["op1"], "o aviso de segurança não aparece para a equipe");
+  assert.equal(comoEquipe.body.naoLidos, 1, "nem entra na contagem");
+
+  // Adivinhar o id não serve para apagar o rastro.
+  const tentativa = await h.marcarAvisos({ ids: ["seg1"] });
+  assert.equal(tentativa.body.marcados, 0);
+  assert.equal((await h.prisma.notification.findUniqueOrThrow({ where: { id: "seg1" } })).readAt, null);
+
+  // Nem "marcar todos".
+  await h.marcarAvisos({ todos: true });
+  assert.equal((await h.prisma.notification.findUniqueOrThrow({ where: { id: "seg1" } })).readAt, null);
+  assert.ok((await h.prisma.notification.findUniqueOrThrow({ where: { id: "op1" } })).readAt, "o operacional foi marcado");
+
+  // Com o administrador, baixa normal.
+  h.as({ id: "admin", role: "ADMIN", name: "Synthetic Admin", email: "admin@example.test" });
+  assert.equal((await h.marcarAvisos({ todos: true })).body.marcados, 1);
+});
+
+test("o contexto técnico do aviso não sai cru na resposta", async t => {
+  const h = await harness(t);
+  await h.prisma.notification.create({ data: { id: "op2", type: "PAYMENT_REVIEW", title: "Pagamento requer conferência", message: "Reserva", data: JSON.stringify({ reservationId: "r001", ip: "203.0.113.9" }) } });
+  const [aviso] = (await h.listarAvisos()).body.avisos;
+  assert.equal(aviso.reservaId, "r001", "a tela recebe só a reserva");
+  assert.equal(aviso.data, undefined, "IP e agente ficam no servidor");
+});
+
 test("proprietário não enxerga os avisos internos", async t => {
   const h = await harness(t);
   h.as({ id: "dono1", role: "OWNER", name: "Synthetic Dono 1", email: "d1@example.test" });

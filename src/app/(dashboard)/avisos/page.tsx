@@ -21,7 +21,7 @@ interface Aviso {
   type: string;
   title: string;
   message: string;
-  data?: string | null;
+  reservaId?: string | null;
   readAt?: string | null;
   createdAt: string;
 }
@@ -31,17 +31,6 @@ const TIPO: Record<string, { rotulo: string; icone: React.ElementType; cor: stri
   ADMIN_RECOVERY: { rotulo: "Acesso recuperado", icone: KeyRound, cor: "bg-rose-100 text-rose-700" },
 };
 const PADRAO = { rotulo: "Aviso", icone: ShieldAlert, cor: "bg-slate-100 text-slate-600" };
-
-/** O campo `data` guarda JSON técnico; só a reserva interessa na tela. */
-function reservaDoAviso(aviso: Aviso): string | null {
-  if (!aviso.data) return null;
-  try {
-    const corpo = JSON.parse(aviso.data);
-    return typeof corpo?.reservationId === "string" ? corpo.reservationId : null;
-  } catch {
-    return null;
-  }
-}
 
 export default function AvisosPage() {
   const [avisos, setAvisos] = useState<Aviso[]>([]);
@@ -127,7 +116,7 @@ export default function AvisosPage() {
           {avisos.map((aviso, i) => {
             const tipo = TIPO[aviso.type] ?? PADRAO;
             const Icone = tipo.icone;
-            const reservaId = reservaDoAviso(aviso);
+            const reservaId = aviso.reservaId;
             const lido = !!aviso.readAt;
             return (
               <motion.div
