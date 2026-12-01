@@ -11,6 +11,15 @@ export async function PUT(req: NextRequest, { params }: { params: { id: string }
     const body = await req.json();
     const { name, phone, role, specialty, password } = body;
 
+    // Administrador nao rebaixa o proprio perfil. Quem faz isso perde a tela de
+    // Usuarios e fica sem como voltar atras — foi o que aconteceu em 01/12/2026.
+    // Mesma protecao que o DELETE ja faz contra desativar a propria conta.
+    if (user.id === params.id && role && role !== user.role) {
+      return NextResponse.json({
+        error: "Voce nao pode trocar o proprio perfil de acesso. Peca a outro administrador.",
+      }, { status: 400 });
+    }
+
     const data: Record<string, unknown> = {
       name,
       phone,
