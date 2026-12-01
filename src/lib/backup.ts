@@ -14,9 +14,11 @@
  *    confiança. `VACUUM INTO` produz um snapshot consistente e já compactado.
  *
  * 2. A cópia local protege contra engano (apagar, sobrescrever, migração
- *    errada), mas NÃO contra perda do volume: ela mora no mesmo volume. É por
- *    isso que a rotina externa continua existindo e baixando o arquivo para
- *    fora — as duas coisas resolvem problemas diferentes, e o log diz isso.
+ *    errada), mas NÃO contra perda do volume: ela mora no mesmo volume. Cópia
+ *    para fora é outro problema e se resolve por fora — snapshot do volume na
+ *    Railway ou download pelo painel. Este arquivo não faz isso e não finge
+ *    fazer: dizer que o backup é externo quando ele é local é pior do que não
+ *    ter backup, porque dá confiança.
  */
 import { mkdir, readdir, stat, unlink } from "fs/promises";
 import path from "path";
@@ -24,6 +26,7 @@ import type { Prisma } from "@prisma/client";
 
 export const CHAVE_ULTIMO_BACKUP = "backup_ultimo";
 export const CHAVE_ULTIMA_FALHA = "backup_ultima_falha";
+export const CHAVE_TRAVA = "backup_em_andamento";
 
 /** Quantas cópias locais manter. */
 export const MANTER = 7;
@@ -127,6 +130,93 @@ export async function fazerBackup(
     }).catch(() => {});
     return { ok: false, erro: mensagem, desdeOUltimo };
   }
+}
+
+/**
+ * Depois de quantas horas sem cópia o próprio sistema faz uma.
+ *
+ * 20 e não 24 de propósito: quem abre o sistema todo dia abre mais ou menos no
+ * mesmo horário, e com 24 o backup atrasaria alguns minutos por dia até pular
+ * um dia inteiro.
+ */
+export const HORAS_PARA_AUTOMATICO = 20;
+
+/** Trava considerada abandonada: processo que morreu no meio da cópia. */
+const MINUTOS_DE_TRAVA = 15;
+
+/** Uma cópia por processo de cada vez, sem esperar o pedido que a disparou. */
+let emAndamento: Promise<ResultadoBackup | null> | null = null;
+
+/**
+ * Backup automático, disparado pelo uso do sistema.
+ *
+ * A rotina de backup precisava de um agendador: tarefa no computador do
+ * usuário (que fica desligado) ou agendador externo (que ninguém confere). O
+ * sistema é usado todo dia por quem administra as reservas, então o próprio
+ * uso serve de relógio: a primeira visita do dia faz a cópia.
+ *
+ * Isso NÃO substitui um agendador em todos os casos: numa semana sem ninguém
+ * abrindo o sistema, não há cópia nova — e é por isso que o aviso de backup
+ * atrasado continua existindo. O que isso resolve é o caso comum, que era o
+ * que estava descoberto.
+ *
+ * Nunca lança e nunca deve ser aguardado por um pedido de tela: a cópia leva
+ * alguns segundos e a tela não tem nada a ver com isso.
+ */
+export async function backupAutomatico(
+  tx: Prisma.TransactionClient,
+  agora = new Date(),
+): Promise<ResultadoBackup | null> {
+  if (emAndamento) return emAndamento;
+
+  emAndamento = (async () => {
+    try {
+      const estado = await estadoDoBackup(tx, agora);
+      if (estado.horasSemBackup !== null && estado.horasSemBackup < HORAS_PARA_AUTOMATICO) return null;
+
+      // Trava no banco: duas instâncias não fazem VACUUM no mesmo arquivo.
+      // `create` falha na chave única se alguém já pegou a trava — é o que
+      // torna a reivindicação atômica, em vez de ler-e-depois-escrever.
+      const limite = new Date(agora.getTime() - MINUTOS_DE_TRAVA * 60_000);
+      try {
+        await tx.setting.create({
+          data: { key: CHAVE_TRAVA, value: JSON.stringify({ em: agora.toISOString() }) },
+        });
+      } catch {
+        const trava = await tx.setting.findUnique({ where: { key: CHAVE_TRAVA } });
+        let desde = NaN;
+        try {
+          desde = Date.parse(JSON.parse(trava?.value ?? "{}").em ?? "");
+        } catch {
+          desde = NaN;
+        }
+        // Trava fresca: outra instância está copiando agora. Sai sem fazer
+        // nada, que é o certo — não é erro, é outro já ter feito.
+        if (Number.isFinite(desde) && desde > limite.getTime()) return null;
+        // Trava velha demais para ser verdade: assume que o processo morreu.
+        await tx.setting.update({
+          where: { key: CHAVE_TRAVA },
+          data: { value: JSON.stringify({ em: agora.toISOString() }) },
+        });
+      }
+
+      try {
+        return await fazerBackup(tx, agora);
+      } finally {
+        await tx.setting.deleteMany({ where: { key: CHAVE_TRAVA } }).catch(() => {});
+      }
+    } catch (erro) {
+      // Backup é o único lugar do sistema onde falhar calado seria aceitável
+      // em teoria — e é exatamente por isso que aqui não é: fica no log do
+      // servidor, e o estado "atrasado" aparece na tela de qualquer forma.
+      console.error("[backup automatico] falhou:", erro);
+      return null;
+    } finally {
+      emAndamento = null;
+    }
+  })();
+
+  return emAndamento;
 }
 
 export interface EstadoBackup {

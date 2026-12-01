@@ -136,22 +136,31 @@ export async function GET(req: NextRequest) {
 
   if (tipo === "financeiro") {
     const linhas = await prisma.financialTransaction.findMany({
+      // Duas condicoes "ou" entram por AND, nao por spread solto: dois `OR`
+      // no mesmo objeto nao se somam, o segundo apaga o primeiro. Com spread,
+      // o filtro de data apagava o filtro de equipe e a planilha voltava a
+      // trazer a comissao do colega — justamente quando havia periodo, que e
+      // quando a tela sempre manda.
       where: {
-        ...(user.role === "OWNER" ? { property: { ownerId: user.id }, category: OWNER_REPASSE } : {}),
-        // Mesma regra: a linha de comissao de um colega nao sai no arquivo da
-        // equipe. O resto do razao sai, porque saber o que a casa deve e paga
-        // faz parte do trabalho.
-        ...(user.role === "TEAM"
-          ? { OR: [{ category: { not: AGENT_COMMISSION } }, { payeeUserId: user.id }] }
-          : {}),
-        ...(inicio || fim
-          ? {
-              OR: [
-                { dueDate: { ...(inicio ? { gte: inicio } : {}), ...(fim ? { lte: fim } : {}) } },
-                { dueDate: null, createdAt: { ...(inicio ? { gte: inicio } : {}), ...(fim ? { lte: fim } : {}) } },
-              ],
-            }
-          : {}),
+        AND: [
+          ...(user.role === "OWNER"
+            ? [{ property: { ownerId: user.id }, category: OWNER_REPASSE }]
+            : []),
+          // A linha de comissao de um colega nao sai no arquivo da equipe. O
+          // resto do razao sai, porque saber o que a casa deve e paga faz
+          // parte do trabalho.
+          ...(user.role === "TEAM"
+            ? [{ OR: [{ category: { not: AGENT_COMMISSION } }, { payeeUserId: user.id }] }]
+            : []),
+          ...(inicio || fim
+            ? [{
+                OR: [
+                  { dueDate: { ...(inicio ? { gte: inicio } : {}), ...(fim ? { lte: fim } : {}) } },
+                  { dueDate: null, createdAt: { ...(inicio ? { gte: inicio } : {}), ...(fim ? { lte: fim } : {}) } },
+                ],
+              }]
+            : []),
+        ],
       },
       include: {
         property: { select: { name: true } },

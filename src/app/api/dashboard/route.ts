@@ -2,10 +2,20 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getAuthUser } from "@/lib/auth";
 import { startOfDay, endOfDay, startOfMonth, endOfMonth } from "date-fns";
+import { backupAutomatico } from "@/lib/backup";
 
 export async function GET(req: NextRequest) {
   const user = await getAuthUser(req);
   if (!user) return NextResponse.json({ error: "Não autorizado" }, { status: 401 });
+
+  // Backup do dia, disparado pelo uso: o sistema é aberto todo dia por quem
+  // administra as reservas, e isso serve de relógio melhor do que uma tarefa
+  // agendada num computador que fica desligado.
+  //
+  // Sem `await` de propósito: a cópia leva segundos e o painel não espera por
+  // ela. `backupAutomatico` nunca lança, mas o catch fica aqui de qualquer
+  // forma — promessa solta que rejeita derruba o processo no Node.
+  void backupAutomatico(prisma).catch(() => {});
 
   const today = new Date();
   const todayStart = startOfDay(today);

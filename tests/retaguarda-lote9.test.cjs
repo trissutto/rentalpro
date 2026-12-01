@@ -253,6 +253,87 @@ test("consultar o estado do backup é só do administrador; a rotina usa o segre
   assert.equal((await h.rodarBackup()).res.status, 403);
 });
 
+/* ───── backup disparado pelo uso, sem agendador externo ───── */
+
+test("o uso do sistema dispara a cópia do dia, e abrir de novo não copia duas vezes", async t => {
+  const h = await harness(t);
+  const lib = h.load("src/lib/backup.ts");
+  t.after(() => fs.rmSync(lib.pastaDeBackups(), { recursive: true, force: true }));
+
+  const copias = () => fs.readdirSync(lib.pastaDeBackups()).filter(n => /^rentalpro-.+\.db$/.test(n)).length;
+
+  const primeira = await lib.backupAutomatico(h.prisma);
+  assert.equal(primeira?.ok, true, "sem cópia nenhuma, a primeira visita faz uma");
+  assert.equal(copias(), 1);
+
+  // Quem abre o painel dez vezes num dia não gera dez cópias.
+  assert.equal(await lib.backupAutomatico(h.prisma), null);
+  assert.equal(await lib.backupAutomatico(h.prisma), null);
+  assert.equal(copias(), 1, "dentro da janela, abrir o sistema não copia de novo");
+});
+
+test("passada a janela, a próxima visita copia de novo", async t => {
+  const h = await harness(t);
+  const lib = h.load("src/lib/backup.ts");
+  t.after(() => fs.rmSync(lib.pastaDeBackups(), { recursive: true, force: true }));
+
+  await lib.backupAutomatico(h.prisma);
+
+  // Uma hora antes da janela fechar: ainda não.
+  const quaseLa = new Date(Date.now() + (lib.HORAS_PARA_AUTOMATICO - 1) * 3_600_000);
+  assert.equal(await lib.backupAutomatico(h.prisma, quaseLa), null);
+
+  // Uma hora depois: copia.
+  const depois = new Date(Date.now() + (lib.HORAS_PARA_AUTOMATICO + 1) * 3_600_000);
+  const segunda = await lib.backupAutomatico(h.prisma, depois);
+  assert.equal(segunda?.ok, true);
+  assert.equal(
+    fs.readdirSync(lib.pastaDeBackups()).filter(n => /^rentalpro-.+\.db$/.test(n)).length, 2,
+  );
+});
+
+test("trava recente impede cópia simultânea; trava abandonada é assumida", async t => {
+  const h = await harness(t);
+  const lib = h.load("src/lib/backup.ts");
+  t.after(() => fs.rmSync(lib.pastaDeBackups(), { recursive: true, force: true }));
+
+  // Outra instância copiando agora: esta sai sem fazer nada. Não é erro —
+  // é outro já ter feito.
+  await h.prisma.setting.create({
+    data: { key: lib.CHAVE_TRAVA, value: JSON.stringify({ em: new Date().toISOString() }) },
+  });
+  assert.equal(await lib.backupAutomatico(h.prisma), null);
+  assert.equal(fs.existsSync(lib.pastaDeBackups()), false, "nem a pasta foi criada");
+
+  // Trava de uma hora atrás: velha demais para ser verdade, o processo morreu
+  // no meio. Sem isso, uma queda no meio da cópia travava o backup para sempre.
+  await h.prisma.setting.update({
+    where: { key: lib.CHAVE_TRAVA },
+    data: { value: JSON.stringify({ em: new Date(Date.now() - 3_600_000).toISOString() }) },
+  });
+  const r = await lib.backupAutomatico(h.prisma);
+  assert.equal(r?.ok, true);
+  assert.equal(await h.prisma.setting.count({ where: { key: lib.CHAVE_TRAVA } }), 0,
+    "a trava é devolvida no fim");
+});
+
+test("backup automático que falha não derruba quem o chamou", async t => {
+  const h = await harness(t);
+  const lib = h.load("src/lib/backup.ts");
+
+  // Banco que recusa qualquer SQL: é o pior caso para quem chama sem await.
+  const quebrado = {
+    setting: h.prisma.setting,
+    $executeRawUnsafe: async () => { throw new Error("disco cheio"); },
+  };
+  const r = await lib.backupAutomatico(quebrado);
+  assert.equal(r?.ok, false, "a falha volta no resultado, não como exceção");
+  assert.equal(await h.prisma.setting.count({ where: { key: lib.CHAVE_TRAVA } }), 0,
+    "a trava é devolvida mesmo quando a cópia falha");
+  const falha = await h.prisma.setting.findUnique({ where: { key: lib.CHAVE_ULTIMA_FALHA } });
+  assert.ok(falha, "e fica registrada: o painel mostra o backup como atrasado");
+});
+
 /* ───────────────── despesas recorrentes (b5) ───────────────── */
 
 test("lançar o mês cria as despesas, e lançar de novo não duplica", async t => {

@@ -576,3 +576,48 @@ test("a equipe não exporta o lançamento de comissão do colega no financeiro",
   const doAdmin = await h.exportar("?tipo=financeiro");
   assert.ok(doAdmin.texto.includes("Comissão Synthetic Outra"));
 });
+
+test("o filtro de período não apaga o filtro de equipe no financeiro", async t => {
+  const h = await harness(t);
+  await h.reserva("minha", "RMINHA11", { colaborador: "equipe" });
+  await h.reserva("dela", "RDELA111", { colaborador: "outra" });
+
+  await h.prisma.financialTransaction.create({ data: {
+    id: "com-minha", reservationId: "minha", propertyId: "casa", type: "EXPENSE", category: "AGENT_COMMISSION",
+    description: "Comissão Synthetic Equipe — reserva RMINHA11", amount: 400, payeeUserId: "equipe", isPaid: false,
+  } });
+  await h.prisma.financialTransaction.create({ data: {
+    id: "com-dela", reservationId: "dela", propertyId: "casa", type: "EXPENSE", category: "AGENT_COMMISSION",
+    description: "Comissão Synthetic Outra — reserva RDELA111", amount: 400, payeeUserId: "outra", isPaid: false,
+  } });
+
+  const dia = (deslocamento) =>
+    new Date(Date.now() + deslocamento * 86_400_000).toISOString().slice(0, 10);
+
+  h.as({ id: "equipe", role: "TEAM", name: "Synthetic Equipe" });
+
+  // Dois `OR` espalhados no mesmo objeto não se somam: em JavaScript o segundo
+  // apaga o primeiro. Como a tela SEMPRE manda período, o filtro de data
+  // apagava o filtro de equipe e a planilha trazia a comissão do colega de
+  // volta — a trava valia só no caso que ninguém usa.
+  const comPeriodo = await h.exportar(`?tipo=financeiro&de=${dia(-1)}&ate=${dia(1)}`);
+  assert.equal(comPeriodo.res.status, 200);
+  assert.ok(comPeriodo.texto.includes("Comissão Synthetic Equipe"), "a própria sai");
+  assert.equal(comPeriodo.texto.includes("Comissão Synthetic Outra"), false,
+    "com período, a comissão do colega continua fora");
+
+  // E o período continua filtrando de verdade: num intervalo antigo não sai
+  // nada. Sem esta prova, juntar as condições com AND poderia ter silenciado
+  // o filtro de data em vez do de equipe, e o teste de cima passaria igual.
+  const periodoVazio = await h.exportar("?tipo=financeiro&de=2020-01-01&ate=2020-01-31");
+  assert.equal(periodoVazio.res.status, 200);
+  assert.equal(periodoVazio.texto.includes("Comissão Synthetic Equipe"), false,
+    "fora do período não sai nada");
+  assert.equal(periodoVazio.texto.includes("OWNER_REPASSE"), false);
+
+  // O administrador com período vê as duas.
+  h.as({ id: "admin", role: "ADMIN", name: "Synthetic Admin" });
+  const doAdmin = await h.exportar(`?tipo=financeiro&de=${dia(-1)}&ate=${dia(1)}`);
+  assert.ok(doAdmin.texto.includes("Comissão Synthetic Equipe"));
+  assert.ok(doAdmin.texto.includes("Comissão Synthetic Outra"));
+});
