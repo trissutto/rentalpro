@@ -50,6 +50,12 @@ model Property {
   bathrooms          Int      @default(1)
   basePrice          Float
   cleaningFee        Float    @default(0)
+  // Quanto se PAGA a diarista por esta faxina. Nao confundir com cleaningFee,
+  // que e quanto se COBRA do hospede: os dois raramente sao iguais.
+  cleaningCost       Float    @default(0)
+  // Modelo de conferencia da faxina: JSON ["Trocar roupa de cama", ...].
+  // Cada limpeza copia este modelo e marca item por item.
+  cleaningChecklist  String   @default("[]")
   commissionRate     Float    @default(10)
   photos             String   @default("[]")
   coverPhoto         String?
@@ -182,8 +188,9 @@ model Cleaner {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  user      User?      @relation(fields: [userId], references: [id])
+  user      User?                  @relation(fields: [userId], references: [id])
   cleanings Cleaning[]
+  payments  FinancialTransaction[] @relation("CleaningPayee")
 
   @@map("cleaners")
 }
@@ -200,7 +207,11 @@ model Cleaning {
   completedAt   DateTime?
   status        String    @default("PENDING")
   notes         String?
+  // photos e o DEPOIS (campo historico, ja em uso). photosBefore e o antes.
   photos        String    @default("[]")
+  photosBefore  String    @default("[]")
+  // JSON [{ item, ok, at }] — o modelo do imovel conferido nesta faxina.
+  checklist     String    @default("[]")
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
 
@@ -212,34 +223,38 @@ model Cleaning {
 }
 
 model FinancialTransaction {
-  id            String    @id @default(cuid())
-  reservationId String?
-  propertyId    String?
-  type          String
-  category      String
-  description   String
-  amount        Float
-  dueDate       DateTime?
-  paidAt        DateTime?
-  isPaid        Boolean   @default(false)
+  id             String    @id @default(cuid())
+  reservationId  String?
+  propertyId     String?
+  type           String
+  category       String
+  description    String
+  amount         Float
+  dueDate        DateTime?
+  paidAt         DateTime?
+  isPaid         Boolean   @default(false)
   // Beneficiario do lancamento. Hoje usado na comissao do colaborador
   // (type EXPENSE, category AGENT_COMMISSION): isPaid responde "ja recebeu?".
-  payeeUserId   String?
+  payeeUserId    String?
+  // Diarista beneficiaria do lancamento (type EXPENSE, category CLEANING_COST).
+  // Mesmo mecanismo do payeeUserId da comissao, para quem nao tem login.
+  payeeCleanerId String?
   // Comprovante arquivado em pasta privada (private-ledger-receipts/<id>/).
   // Vale para o recebimento do hospede e para o repasse da comissao.
-  receiptUrl    String?
-  receiptAt     DateTime?
+  receiptUrl     String?
+  receiptAt      DateTime?
   // Quem arquivou o comprovante. Escalar simples, sem relacao: serve para
   // auditar o arquivo de evidencias, nao para navegar a partir do usuario.
-  receiptById   String?
-  createdById   String?
-  createdAt     DateTime  @default(now())
-  updatedAt     DateTime  @updatedAt
+  receiptById    String?
+  createdById    String?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
 
-  reservation Reservation? @relation(fields: [reservationId], references: [id])
-  property    Property?    @relation(fields: [propertyId], references: [id])
-  createdBy   User?        @relation("CreatedBy", fields: [createdById], references: [id])
-  payee       User?        @relation("CommissionPayee", fields: [payeeUserId], references: [id])
+  reservation  Reservation? @relation(fields: [reservationId], references: [id])
+  property     Property?    @relation(fields: [propertyId], references: [id])
+  createdBy    User?        @relation("CreatedBy", fields: [createdById], references: [id])
+  payee        User?        @relation("CommissionPayee", fields: [payeeUserId], references: [id])
+  payeeCleaner Cleaner?     @relation("CleaningPayee", fields: [payeeCleanerId], references: [id])
 
   @@map("financial_transactions")
 }
@@ -308,6 +323,52 @@ model Notification {
   createdAt DateTime  @default(now())
 
   @@map("notifications")
+}
+
+/// Trilha de auditoria. Nenhuma alteracao de preco, status ou perfil ficava
+/// registrada: em divergencia com hospede ou proprietario nao havia a que
+/// recorrer. Grava o antes e o depois de cada campo que muda, com autor.
+///
+/// O nome do autor fica copiado aqui de proposito: se a conta for apagada,
+/// o registro continua dizendo quem fez.
+model AuditLog {
+  id        String   @id @default(cuid())
+  entity    String // "reservation" | "property" | "user" | "financial" | "cleaning"
+  entityId  String
+  action    String // "create" | "update" | "delete"
+  field     String?
+  before    String?
+  after     String?
+  summary   String
+  userId    String?
+  userName  String
+  createdAt DateTime @default(now())
+
+  @@index([entity, entityId])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
+
+/// Ficha do hospede. O historico vem das reservas; aqui ficam as decisoes que
+/// alguem tomou sobre a pessoa — restricao, observacoes — que nao cabem numa
+/// reserva especifica porque valem para todas.
+///
+/// A chave e o telefone so com digitos quando existe, senao o e-mail em
+/// minusculas: e o que o check-in online preenche e o que se digita na reserva.
+model GuestProfile {
+  id               String   @id @default(cuid())
+  key              String   @unique
+  name             String
+  phone            String?
+  email            String?
+  document         String?
+  restricted       Boolean  @default(false)
+  restrictedReason String?
+  notes            String?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  @@map("guest_profiles")
 }
 
 model Setting {
