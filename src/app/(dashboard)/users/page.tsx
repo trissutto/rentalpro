@@ -4,7 +4,7 @@ import { useEffect, useState, useCallback } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Plus, Shield, X, Loader2, Crown, Wrench,
-  Phone, Mail, Edit2, Trash2, Check, Eye, EyeOff,
+  Phone, Mail, Edit2, Trash2, Check, Eye, EyeOff, Percent,
 } from "lucide-react";
 import { apiRequest, useAuthStore } from "@/hooks/useAuth";
 import { cn, formatDate } from "@/lib/utils";
@@ -381,6 +381,12 @@ export default function UsersPage() {
         </button>
       </div>
 
+      {/* Taxa de comissão em massa */}
+      <TaxaEmMassa
+        zerados={users.filter((u) => u.role !== "OWNER" && !(u.commissionRate ?? 0)).length}
+        onFeito={loadUsers}
+      />
+
       {/* Filtro por papel */}
       <div className="flex gap-2 mb-3 overflow-x-auto pb-1">
         {[
@@ -502,6 +508,102 @@ export default function UsersPage() {
           />
         )}
       </AnimatePresence>
+    </div>
+  );
+}
+
+/**
+ * Taxa de comissão de todos os colaboradores de uma vez.
+ *
+ * Os colaboradores nasceram com 0% e, enquanto a taxa estiver zerada, toda
+ * comissão calcula R$ 0,00 — o painel funciona e não mostra nada, o que é pior
+ * do que mostrar erro. Preencher um por um é o tipo de tarefa que fica pela
+ * metade, então existe este atalho.
+ *
+ * O aviso sobre reserva antiga não é enfeite: a taxa fica congelada em cada
+ * reserva no momento da locação, de propósito. Quem muda aqui e espera que as
+ * reservas de ontem se ajustem fica sem entender por que não mudou nada.
+ */
+function TaxaEmMassa({ zerados, onFeito }: { zerados: number; onFeito: () => void }) {
+  const [aberto, setAberto] = useState(false);
+  const [taxa, setTaxa] = useState("20");
+  const [somenteZerados, setSomenteZerados] = useState(true);
+  const [salvando, setSalvando] = useState(false);
+
+  async function aplicar() {
+    setSalvando(true);
+    try {
+      const res = await apiRequest("/api/auth/users/commission-rate", {
+        method: "POST",
+        body: JSON.stringify({ taxa: Number(taxa.replace(",", ".")), somenteZerados }),
+      });
+      const dados = await res.json();
+      if (!res.ok) throw new Error(dados.error);
+      if (!dados.atualizados) toast(dados.mensagem ?? "Nada a ajustar.", { icon: "👍" });
+      else {
+        toast.success(`${dados.atualizados} colaborador(es) agora com ${dados.taxa}%: ${(dados.nomes ?? []).join(", ")}`, { duration: 7000 });
+        if (dados.aviso) toast(dados.aviso, { icon: "ℹ️", duration: 9000 });
+      }
+      setAberto(false);
+      onFeito();
+    } catch (erro) {
+      toast.error(erro instanceof Error && erro.message ? erro.message : "Não foi possível aplicar a taxa");
+    } finally {
+      setSalvando(false);
+    }
+  }
+
+  if (!aberto) {
+    return (
+      <button
+        onClick={() => setAberto(true)}
+        className="w-full mb-3 rounded-2xl border border-dashed border-slate-300 px-4 py-2.5 text-xs font-medium text-slate-600 hover:border-brand-400 hover:text-brand-600 inline-flex items-center justify-center gap-1.5"
+      >
+        <Percent size={13} />
+        Taxa de comissão em massa
+        {zerados > 0 && <span className="text-amber-600">· {zerados} sem taxa</span>}
+      </button>
+    );
+  }
+
+  return (
+    <div className="card mb-3 space-y-3">
+      <div className="flex items-start justify-between gap-2">
+        <div>
+          <p className="text-sm font-semibold text-slate-800">Taxa de comissão em massa</p>
+          <p className="text-xs text-slate-400">
+            Aplica a mesma taxa aos colaboradores. Proprietários ficam de fora: eles não alugam.
+          </p>
+        </div>
+        <button onClick={() => setAberto(false)} className="text-slate-400 hover:text-slate-600"><X size={16} /></button>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="relative">
+          <input
+            type="number" min="0" max="100" step="0.5" value={taxa}
+            onChange={(e) => setTaxa(e.target.value)}
+            className="input-base py-2 text-sm w-24 pr-7"
+            aria-label="Taxa de comissão"
+          />
+          <Percent size={13} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+        </div>
+        <label className="flex items-center gap-2 text-xs text-slate-600 cursor-pointer">
+          <input type="checkbox" className="h-3.5 w-3.5 accent-brand-600"
+            checked={somenteZerados} onChange={(e) => setSomenteZerados(e.target.checked)} />
+          Só quem está com 0%{zerados > 0 && ` (${zerados})`}
+        </label>
+        <button onClick={aplicar} disabled={salvando || !(Number(taxa.replace(",", ".")) >= 0)}
+          className="btn-primary py-2 px-4 text-sm disabled:opacity-60">
+          {salvando ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />}
+          Aplicar
+        </button>
+      </div>
+
+      <p className="text-[11px] text-slate-400">
+        As reservas já lançadas mantêm a taxa combinada na época. Para corrigir uma reserva antiga, use a
+        atribuição de colaborador no painel de Comissões — lá o valor é recalculado e aparece antes de salvar.
+      </p>
     </div>
   );
 }

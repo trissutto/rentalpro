@@ -13,6 +13,7 @@ import { prisma } from "@/lib/prisma";
 import { getAuthUser } from "@/lib/auth";
 import { CommissionError, payCommission } from "@/lib/commission";
 import { roundMoney } from "@/lib/pricing";
+import { registrar, dinheiro } from "@/lib/audit";
 
 const headers = { "Cache-Control": "private, no-store" };
 
@@ -28,6 +29,9 @@ export async function POST(req: NextRequest) {
     const reservationIds = [...new Set(list as string[])];
     const method = typeof body.method === "string" && body.method.trim() ? body.method.trim().slice(0, 40) : "PIX";
     const notes = typeof body.notes === "string" ? body.notes : null;
+    // Adiantar paga antes de o hóspede quitar. Tem de ser pedido de propósito:
+    // a regra do negócio continua sendo pagar depois do pagamento integral.
+    const adiantar = body.adiantar === true;
     let paidAt: Date | undefined;
     if (body.paidAt !== undefined) {
       const parsed = new Date(String(body.paidAt));
@@ -40,7 +44,7 @@ export async function POST(req: NextRequest) {
       async tx => {
         const output = [];
         for (const reservationId of reservationIds) {
-          output.push(await payCommission(tx, { reservationId, userId: user.id, method, notes, paidAt }));
+          output.push(await payCommission(tx, { reservationId, userId: user.id, method, notes, paidAt, adiantar }));
         }
         return output;
       },
@@ -48,8 +52,25 @@ export async function POST(req: NextRequest) {
     );
 
     const settled = results.filter(result => !result.alreadyPaid);
+
+    // Adiantamento é exceção à regra do negócio: fica registrado com autor.
+    for (const resultado of settled) {
+      await registrar(prisma, {
+        entity: "reservation",
+        entityId: resultado.reservationId,
+        action: "update",
+        field: "comissao",
+        after: resultado.amount,
+        summary: resultado.adiantado
+          ? `Comissão ADIANTADA de ${dinheiro(resultado.amount)} paga via ${method} — o hóspede ainda não quitou a reserva ${resultado.code}`
+          : `Comissão de ${dinheiro(resultado.amount)} paga via ${method} — reserva ${resultado.code}`,
+        user,
+      });
+    }
+
     return NextResponse.json({
       paid: settled, alreadyPaid: results.filter(result => result.alreadyPaid),
+      adiantados: settled.filter(result => result.adiantado).length,
       total: roundMoney(settled.reduce((sum, result) => sum + result.amount, 0)),
     }, { headers });
   } catch (error) {

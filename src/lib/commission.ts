@@ -123,28 +123,57 @@ export async function syncCommissionLedger(
 /**
  * Baixa da comissão: registra que o colaborador recebeu.
  * Idempotente — uma comissão já paga é devolvida como `alreadyPaid`.
+ *
+ * `adiantar` paga antes de o hóspede quitar. A regra do negócio é que a
+ * comissão só fica devida com o pagamento integral, e ela continua valendo: o
+ * adiantamento é exceção pedida de propósito, só por administrador, e fica
+ * escrito na descrição do lançamento — quem olhar o caixa depois vê que aquele
+ * dinheiro saiu adiantado, não por engano.
+ *
+ * Reserva cancelada nunca paga, nem adiantado. E adiantamento que já saiu não
+ * se desfaz: dinheiro fora do caixa continua lançado.
  */
 export async function payCommission(
   tx: Prisma.TransactionClient,
-  input: { reservationId: string; userId: string; method: string; notes?: string | null; paidAt?: Date },
-): Promise<{ reservationId: string; code: string; amount: number; transactionId: string; alreadyPaid: boolean }> {
+  input: { reservationId: string; userId: string; method: string; notes?: string | null; paidAt?: Date; adiantar?: boolean },
+): Promise<{ reservationId: string; code: string; amount: number; transactionId: string; alreadyPaid: boolean; adiantado: boolean }> {
   const reservation = await tx.reservation.findUnique({ where: { id: input.reservationId }, select: ledgerSelect });
   if (!reservation) throw new CommissionError("Reserva não encontrada.", 404);
   if (!reservation.collaboratorId) throw new CommissionError("Reserva " + reservation.code + " não tem colaborador responsável.", 422);
   if (!(reservation.collaboratorCommission > 0)) throw new CommissionError("Reserva " + reservation.code + " não tem valor de comissão.", 422);
   const paid = await tx.financialTransaction.findFirst({ where: { reservationId: reservation.id, category: AGENT_COMMISSION, isPaid: true } });
-  if (paid) return { reservationId: reservation.id, code: reservation.code, amount: paid.amount, transactionId: paid.id, alreadyPaid: true };
+  if (paid) return { reservationId: reservation.id, code: reservation.code, amount: paid.amount, transactionId: paid.id, alreadyPaid: true, adiantado: false };
   if (reservation.status === "CANCELLED") throw new CommissionError("Reserva " + reservation.code + " está cancelada; a comissão não é devida.");
-  if (!isCommissionDue(reservation)) {
+
+  const devida = isCommissionDue(reservation);
+  if (!devida && input.adiantar !== true) {
     throw new CommissionError("Reserva " + reservation.code + ": a comissão fica devida depois que o hóspede paga 100% da reserva.");
   }
-  await syncCommissionLedger(tx, reservation.id, input.userId);
-  const entry = await tx.financialTransaction.findFirst({ where: { reservationId: reservation.id, category: AGENT_COMMISSION, isPaid: false } });
+
+  // Quando é devida, o razão já tem (ou passa a ter) a obrigação lançada.
+  if (devida) await syncCommissionLedger(tx, reservation.id, input.userId);
+  let entry = await tx.financialTransaction.findFirst({
+    where: { reservationId: reservation.id, category: AGENT_COMMISSION, isPaid: false },
+  });
+
+  if (!entry && !devida) {
+    // Adiantamento: a obrigação ainda não existia no razão de propósito — a
+    // comissão prevista é derivada da reserva, não lançada como despesa. Aqui
+    // ela nasce já no ato do pagamento.
+    entry = await tx.financialTransaction.create({ data: {
+      reservationId: reservation.id, propertyId: reservation.propertyId, type: "EXPENSE", category: AGENT_COMMISSION,
+      description: "Comissão " + (reservation.collaborator?.name ?? "colaborador") + " — reserva " + reservation.code,
+      amount: reservation.collaboratorCommission, payeeUserId: reservation.collaboratorId,
+      dueDate: new Date(), isPaid: false, createdById: input.userId,
+    } });
+  }
   if (!entry) throw new CommissionError("Não foi possível lançar a comissão da reserva " + reservation.code + ".", 503);
+
   const note = input.notes?.trim().slice(0, 500);
+  const marca = devida ? "" : " — ADIANTAMENTO (hóspede ainda não quitou)";
   await tx.financialTransaction.update({ where: { id: entry.id }, data: {
     isPaid: true, paidAt: input.paidAt ?? new Date(), createdById: input.userId,
-    description: entry.description + " — pago via " + input.method + (note ? " — " + note : ""),
+    description: entry.description + " — pago via " + input.method + marca + (note ? " — " + note : ""),
   } });
-  return { reservationId: reservation.id, code: reservation.code, amount: entry.amount, transactionId: entry.id, alreadyPaid: false };
+  return { reservationId: reservation.id, code: reservation.code, amount: entry.amount, transactionId: entry.id, alreadyPaid: false, adiantado: !devida };
 }

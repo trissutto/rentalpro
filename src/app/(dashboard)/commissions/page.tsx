@@ -12,7 +12,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { motion } from "framer-motion";
 import {
   BadgeDollarSign, CalendarDays, CheckCircle2, Clock, FileWarning, Loader2,
-  Paperclip, Search, UserCheck, Users, X, Download, AlertTriangle,
+  Paperclip, Search, UserCheck, Users, X, Download, AlertTriangle, FileText, Zap,
 } from "lucide-react";
 import Link from "next/link";
 import toast from "react-hot-toast";
@@ -119,10 +119,16 @@ export default function CommissionsPage() {
       (item.collaborator?.name.toLowerCase().includes(term) ?? false));
   }, [panel, search]);
 
+  // Marcadas: a pagar (baixa normal) e prevista (adiantamento). As duas vão
+  // na mesma chamada — o servidor decide uma por uma o que é cada coisa.
   const payableSelected = useMemo(
-    () => items.filter(item => selected.includes(item.reservationId) && item.status === "PAYABLE"),
+    () => items.filter(item => selected.includes(item.reservationId) && ["PAYABLE", "FORECAST"].includes(item.status)),
     [items, selected]);
+  const adiantaveis = payableSelected.filter(item => item.status === "FORECAST");
   const selectedTotal = payableSelected.reduce((sum, item) => sum + item.amount, 0);
+  const semColaboradorSelecionadas = useMemo(
+    () => items.filter(item => selected.includes(item.reservationId) && !item.collaborator),
+    [items, selected]);
 
   async function assign(reservationId: string, nextCollaboratorId: string) {
     setBusy(true);
@@ -136,6 +142,39 @@ export default function CommissionsPage() {
       await load();
     } catch (error) {
       toast.error(error instanceof Error && error.message ? error.message : "Erro ao definir colaborador");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  /**
+   * Atribuição em lote (o mutirão da aba "Sem colaborador").
+   *
+   * A taxa é lida do cadastro no servidor e congelada em cada reserva, como
+   * acontece quando a reserva nasce. Reserva cuja comissão já foi paga volta
+   * recusada, com o motivo — não se troca o nome de quem recebeu dinheiro.
+   */
+  async function atribuirEmLote(nextCollaboratorId: string) {
+    const ids = semColaboradorSelecionadas.map(item => item.reservationId);
+    if (!ids.length) return;
+    setBusy(true);
+    try {
+      const res = await apiRequest("/api/commissions/assign", {
+        method: "POST", body: JSON.stringify({ reservationIds: ids, collaboratorId: nextCollaboratorId || null }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error);
+      if (data.aviso) toast(data.aviso, { icon: "⚠️", duration: 7000 });
+      if (data.recusadas?.length) {
+        toast.error(`Não deu em ${data.recusadas.length}: ${data.recusadas.map((r: { code: string; motivo: string }) => r.code + " (" + r.motivo + ")").join("; ")}`, { duration: 9000 });
+      }
+      if (data.aplicadas?.length) {
+        toast.success(`${data.aplicadas.length} reserva(s) atribuída(s) — ${formatCurrency(data.total)} em comissão`);
+      }
+      setSelected([]);
+      await load();
+    } catch (error) {
+      toast.error(error instanceof Error && error.message ? error.message : "Erro ao atribuir em lote");
     } finally {
       setBusy(false);
     }
@@ -258,6 +297,49 @@ export default function CommissionsPage() {
         </div>
       </div>
 
+      {/* Ação em lote */}
+      {isAdmin && selected.length > 0 && (
+        <div className="card mb-4 border-blue-200 bg-blue-50/60">
+          <div className="flex flex-wrap items-center gap-3">
+            <p className="text-sm font-semibold text-slate-800">
+              {selected.length} reserva(s) marcada(s)
+            </p>
+
+            {semColaboradorSelecionadas.length > 0 && (
+              <div className="flex items-center gap-2">
+                <Users size={14} className="text-slate-500" />
+                <select
+                  defaultValue=""
+                  disabled={busy}
+                  onChange={e => e.target.value && atribuirEmLote(e.target.value)}
+                  className="input-base py-1.5 text-xs w-auto"
+                  aria-label="Atribuir colaborador às marcadas"
+                >
+                  <option value="">Atribuir {semColaboradorSelecionadas.length} a…</option>
+                  {team.map(member => (
+                    <option key={member.id} value={member.id}>
+                      {member.name}{member.commissionRate ? ` (${member.commissionRate}%)` : " (sem taxa — sai R$ 0,00)"}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            {payableSelected.length > 0 && (
+              <button onClick={() => setPayOpen(true)} disabled={busy} className="btn-primary py-2 px-4 text-sm disabled:opacity-60">
+                {adiantaveis.length > 0 ? <Zap size={14} /> : <CheckCircle2 size={14} />}
+                Pagar {formatCurrency(selectedTotal)}
+                {adiantaveis.length > 0 && ` (${adiantaveis.length} adiantada${adiantaveis.length > 1 ? "s" : ""})`}
+              </button>
+            )}
+
+            <button onClick={() => setSelected([])} className="text-xs font-medium text-slate-500 hover:underline">
+              Limpar seleção
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Lista */}
       {loading ? (
         <div className="space-y-3">{[...Array(4)].map((_, i) => <div key={i} className="skeleton h-28 rounded-2xl" />)}</div>
@@ -271,7 +353,7 @@ export default function CommissionsPage() {
             <motion.div key={item.reservationId} initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }}
               transition={{ delay: Math.min(index, 8) * 0.03 }} className="card">
               <div className="flex items-start gap-3">
-                {isAdmin && item.status === "PAYABLE" && (
+                {isAdmin && (["PAYABLE", "FORECAST"].includes(item.status) || !item.collaborator) && (
                   <input type="checkbox" className="mt-1 h-4 w-4 accent-blue-600"
                     checked={selected.includes(item.reservationId)}
                     onChange={e => setSelected(prev => e.target.checked
@@ -346,9 +428,15 @@ export default function CommissionsPage() {
                           onChange={e => onReceiptPicked(item, e.target.files?.[0])} />
                       </label>
                     ) : null}
+                    {item.status === "PAID" && (
+                      <a href={`/api/commissions/receipt/${item.reservationId}`} target="_blank" rel="noreferrer"
+                        className="text-[11px] text-slate-600 hover:underline inline-flex items-center gap-1">
+                        <FileText size={12} /> Recibo em PDF
+                      </a>
+                    )}
                     {item.status === "FORECAST" && (
                       <span className="text-[11px] text-slate-400">
-                        Fica a pagar quando o hóspede quitar a reserva
+                        Fica a pagar quando o hóspede quitar — marque para adiantar
                       </span>
                     )}
                   </div>
@@ -362,9 +450,10 @@ export default function CommissionsPage() {
       {payOpen && (
         <PayModal
           items={payableSelected}
+          adiantaveis={adiantaveis}
           total={selectedTotal}
           onClose={() => setPayOpen(false)}
-          onDone={async () => { setPayOpen(false); await load(); }}
+          onDone={async () => { setPayOpen(false); setSelected([]); await load(); }}
         />
       )}
     </div>
@@ -423,15 +512,20 @@ function TabButton({ active, onClick, icon: Icon, label }: {
   );
 }
 
-function PayModal({ items, total, onClose, onDone }: {
-  items: CommissionItem[]; total: number; onClose: () => void; onDone: () => Promise<void>;
+function PayModal({ items, adiantaveis, total, onClose, onDone }: {
+  items: CommissionItem[]; adiantaveis: CommissionItem[]; total: number; onClose: () => void; onDone: () => Promise<void>;
 }) {
   const [method, setMethod] = useState(METHODS[0]);
   const [notes, setNotes] = useState("");
   const [paidAt, setPaidAt] = useState(new Date().toISOString().slice(0, 10));
   const [file, setFile] = useState<File | null>(null);
   const [saving, setSaving] = useState(false);
+  // Adiantamento é exceção à regra do negócio: o administrador confirma que
+  // sabe o que está fazendo, e isso fica escrito no lançamento.
+  const [cienteAdiantamento, setCienteAdiantamento] = useState(false);
   const names = [...new Set(items.map(item => item.collaborator?.name).filter(Boolean))].join(", ");
+  const temAdiantamento = adiantaveis.length > 0;
+  const bloqueado = saving || (temAdiantamento && !cienteAdiantamento);
 
   async function submit() {
     setSaving(true);
@@ -441,6 +535,7 @@ function PayModal({ items, total, onClose, onDone }: {
         body: JSON.stringify({
           reservationIds: items.map(item => item.reservationId),
           method, notes: notes || undefined, paidAt: new Date(paidAt + "T12:00:00").toISOString(),
+          ...(temAdiantamento ? { adiantar: true } : {}),
         }),
       });
       const data = await res.json();
@@ -461,7 +556,9 @@ function PayModal({ items, total, onClose, onDone }: {
         if (failures.length) toast.error(`Pagamento registrado, mas o comprovante falhou em: ${failures.join(", ")}`);
       }
 
-      toast.success(`Comissão registrada: ${formatCurrency(data.total)}`);
+      toast.success(data.adiantados
+        ? `Comissão registrada: ${formatCurrency(data.total)} — ${data.adiantados} adiantada(s)`
+        : `Comissão registrada: ${formatCurrency(data.total)}`);
       await onDone();
     } catch (error) {
       toast.error(error instanceof Error && error.message ? error.message : "Erro ao registrar pagamento");
@@ -486,6 +583,24 @@ function PayModal({ items, total, onClose, onDone }: {
           <p className="text-[11px] uppercase tracking-wide text-emerald-700">Total a repassar</p>
           <p className="text-xl font-bold text-emerald-700">{formatCurrency(total)}</p>
         </div>
+
+        {temAdiantamento && (
+          <div className="rounded-xl bg-amber-50 border border-amber-200 px-3 py-2.5 mb-4">
+            <p className="text-xs font-semibold text-amber-800 flex items-center gap-1.5">
+              <Zap size={13} /> {adiantaveis.length} comissão(ões) seria(m) adiantada(s)
+            </p>
+            <p className="text-[11px] text-amber-700 mt-1">
+              A regra da casa é pagar a comissão depois de o hóspede quitar a reserva. Estas ainda não estão
+              quitadas: {adiantaveis.map(item => item.code).join(", ")}. O lançamento vai ficar marcado como
+              adiantamento, com o seu nome.
+            </p>
+            <label className="mt-2 flex items-start gap-2 text-[11px] text-amber-900 cursor-pointer">
+              <input type="checkbox" className="mt-0.5 h-3.5 w-3.5 accent-amber-600"
+                checked={cienteAdiantamento} onChange={e => setCienteAdiantamento(e.target.checked)} />
+              <span>Autorizo o adiantamento destas comissões.</span>
+            </label>
+          </div>
+        )}
 
         <div className="space-y-3">
           <label className="block">
@@ -517,9 +632,9 @@ function PayModal({ items, total, onClose, onDone }: {
 
         <div className="mt-5 flex gap-2">
           <button onClick={onClose} className="flex-1 py-2.5 rounded-xl text-sm font-medium bg-slate-100 text-slate-600">Cancelar</button>
-          <button onClick={submit} disabled={saving} className="btn-primary flex-1 py-2.5 text-sm disabled:opacity-60">
-            {saving ? <Loader2 size={15} className="animate-spin" /> : <CheckCircle2 size={15} />}
-            Confirmar pagamento
+          <button onClick={submit} disabled={bloqueado} className="btn-primary flex-1 py-2.5 text-sm disabled:opacity-60">
+            {saving ? <Loader2 size={15} className="animate-spin" /> : temAdiantamento ? <Zap size={15} /> : <CheckCircle2 size={15} />}
+            {temAdiantamento ? "Confirmar e adiantar" : "Confirmar pagamento"}
           </button>
         </div>
       </motion.div>
