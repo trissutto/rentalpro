@@ -7,9 +7,9 @@ import { motion, AnimatePresence } from "framer-motion";
 import {
   LayoutDashboard, Calendar, Sparkles, Home, DollarSign,
   Users, Settings, Bell, LogOut, ChevronDown, UserCog, Package, DoorOpen, ClipboardList,
-  BarChart2, Receipt, CreditCard, Megaphone, Menu, X, HandCoins,
+  BarChart2, Receipt, CreditCard, Megaphone, Menu, X, HandCoins, BellRing,
 } from "lucide-react";
-import { useAuthStore } from "@/hooks/useAuth";
+import { apiRequest, useAuthStore } from "@/hooks/useAuth";
 import { cn } from "@/lib/utils";
 
 /* ─── Nav structure with collapsible groups ─── */
@@ -32,6 +32,7 @@ const topItems: NavItem[] = [
   { href: "/home", icon: LayoutDashboard, label: "Painel" },
   { href: "/calendar", icon: Calendar, label: "Calendário" },
   { href: "/reservations", icon: ClipboardList, label: "Reservas" },
+  { href: "/avisos", icon: BellRing, label: "Avisos" },
   { href: "/properties", icon: Home, label: "Imóveis" },
 ];
 
@@ -154,13 +155,42 @@ function SidebarGroup({ group, pathname, isAdmin }: { group: NavGroup; pathname:
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
-  const { isAuthenticated, user, logout } = useAuthStore();
+  const { isAuthenticated, user, logout, updateUser } = useAuthStore();
+  const [avisos, setAvisos] = useState(0);
   const [hydrated, setHydrated] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
 
   useEffect(() => { setHydrated(true); }, []);
   useEffect(() => { if (hydrated && !isAuthenticated) router.push("/login"); }, [hydrated, isAuthenticated, router]);
   useEffect(() => { setMobileOpen(false); }, [pathname]);
+
+  // O perfil ficava guardado do login e nunca era relido. Quem fosse alterado
+  // no cadastro continuava vendo o menu antigo, enquanto o servidor ja usava o
+  // perfil novo — foi o que fez a barra dizer "Administrador" com a conta ja
+  // rebaixada. Agora a sessao confere o perfil no servidor a cada abertura.
+  useEffect(() => {
+    if (!hydrated || !isAuthenticated) return;
+    let cancelado = false;
+    apiRequest("/api/auth/me")
+      .then(async (res) => {
+        if (res.status === 401) { logout(); return null; }
+        return res.ok ? res.json() : null;
+      })
+      .then((dados) => { if (!cancelado && dados?.user) updateUser(dados.user); })
+      .catch(() => {});
+    return () => { cancelado = true; };
+  }, [hydrated, isAuthenticated, logout, updateUser]);
+
+  // Contador de avisos sem ler, para o sino do topo.
+  useEffect(() => {
+    if (!hydrated || !isAuthenticated || user?.role === "OWNER") return;
+    let cancelado = false;
+    apiRequest("/api/notifications?naoLidos=1&limit=1")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((dados) => { if (!cancelado && dados) setAvisos(Number(dados.naoLidos) || 0); })
+      .catch(() => {});
+    return () => { cancelado = true; };
+  }, [hydrated, isAuthenticated, user?.role, pathname]);
 
   if (!hydrated) return (
     <div className="min-h-screen bg-slate-50 flex items-center justify-center">
@@ -325,10 +355,18 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
             </div>
           </div>
           <div className="flex items-center gap-1">
-            <button className="w-8 h-8 flex items-center justify-center rounded-lg hover:bg-slate-100 relative">
+            <Link
+              href="/avisos"
+              aria-label={avisos > 0 ? avisos + " aviso(s) sem ler" : "Avisos"}
+              className="w-8 h-8 flex items-center justify-center rounded-lg hover:bg-slate-100 relative"
+            >
               <Bell size={18} className="text-slate-600" />
-              <span className="absolute top-1 right-1 w-2 h-2 bg-red-500 rounded-full" />
-            </button>
+              {avisos > 0 && (
+                <span className="absolute -top-0.5 -right-0.5 min-w-[1rem] h-4 px-1 rounded-full bg-red-500 text-white text-[10px] font-bold flex items-center justify-center">
+                  {avisos > 9 ? "9+" : avisos}
+                </span>
+              )}
+            </Link>
           </div>
         </header>
 

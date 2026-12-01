@@ -83,10 +83,23 @@ export default function ReservationsPage() {
   const [page, setPage] = useState(1);
   const [team, setTeam] = useState<TeamMember[]>([]);
   const [savingCollaborator, setSavingCollaborator] = useState(false);
+  const [collaboratorFilter, setCollaboratorFilter] = useState("");
+  const [paymentFilter, setPaymentFilter] = useState("");
+  // A busca vai ao servidor; esperar a digitação parar evita uma consulta por tecla.
+  const [debouncedSearch, setDebouncedSearch] = useState("");
+
+  useEffect(() => {
+    const id = setTimeout(() => setDebouncedSearch(search.trim()), 350);
+    return () => clearTimeout(id);
+  }, [search]);
+
+  // Qualquer filtro novo recomeça da primeira página: ficar na página 3 de um
+  // resultado que agora tem uma página só devolve lista vazia sem explicação.
+  useEffect(() => { setPage(1); }, [debouncedSearch, statusFilter, collaboratorFilter, paymentFilter]);
 
   useEffect(() => {
     loadData();
-  }, [statusFilter, page]);
+  }, [statusFilter, page, debouncedSearch, collaboratorFilter, paymentFilter]);
 
   useEffect(() => {
     apiRequest("/api/properties").then((r) => r.json()).then((d) => setProperties(d.properties));
@@ -130,6 +143,9 @@ export default function ReservationsPage() {
     try {
       const params = new URLSearchParams({ page: String(page), limit: "20" });
       if (statusFilter) params.set("status", statusFilter);
+      if (debouncedSearch) params.set("q", debouncedSearch);
+      if (collaboratorFilter) params.set("collaboratorId", collaboratorFilter);
+      if (paymentFilter) params.set("paymentStatus", paymentFilter);
       const res = await apiRequest(`/api/reservations?${params}`);
       const data = await res.json();
       setReservations(data.reservations);
@@ -156,11 +172,8 @@ export default function ReservationsPage() {
     }
   }
 
-  const filtered = reservations.filter((r) =>
-    r.guestName.toLowerCase().includes(search.toLowerCase()) ||
-    r.code.toLowerCase().includes(search.toLowerCase()) ||
-    r.property.name.toLowerCase().includes(search.toLowerCase())
-  );
+  // O servidor já devolve o resultado da busca e dos filtros.
+  const filtered = reservations;
 
   const canEdit = user?.role !== "OWNER";
 
@@ -187,7 +200,7 @@ export default function ReservationsPage() {
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Buscar hóspede ou código..."
+            placeholder="Código, hóspede, telefone, e-mail ou imóvel"
             className="input-base pl-10"
           />
         </div>
@@ -204,6 +217,51 @@ export default function ReservationsPage() {
           </select>
           <ChevronDown size={14} className="absolute right-3 top-3.5 text-slate-400 pointer-events-none" />
         </div>
+      </div>
+
+      {/* Filtros que a API já aceitava e a tela não oferecia */}
+      <div className="flex flex-wrap gap-2 mb-4">
+        <div className="relative">
+          <select
+            value={paymentFilter}
+            onChange={(e) => setPaymentFilter(e.target.value)}
+            className="input-base appearance-none pr-8 py-2 text-sm min-w-[150px]"
+            aria-label="Situação do pagamento"
+          >
+            <option value="">Qualquer pagamento</option>
+            <option value="PENDING">Sem pagamento</option>
+            <option value="PARTIAL">Pago em parte</option>
+            <option value="PAID">Quitado</option>
+            <option value="REVIEW">A conferir</option>
+            <option value="FAILED">Recusado</option>
+          </select>
+          <ChevronDown size={14} className="absolute right-3 top-3 text-slate-400 pointer-events-none" />
+        </div>
+        {user?.role === "ADMIN" && team.length > 0 && (
+          <div className="relative">
+            <select
+              value={collaboratorFilter}
+              onChange={(e) => setCollaboratorFilter(e.target.value)}
+              className="input-base appearance-none pr-8 py-2 text-sm min-w-[170px]"
+              aria-label="Colaborador responsável"
+            >
+              <option value="">Qualquer colaborador</option>
+              <option value="none">Sem colaborador</option>
+              {team.map((member) => (
+                <option key={member.id} value={member.id}>{member.name}</option>
+              ))}
+            </select>
+            <ChevronDown size={14} className="absolute right-3 top-3 text-slate-400 pointer-events-none" />
+          </div>
+        )}
+        {(paymentFilter || collaboratorFilter || statusFilter || search) && (
+          <button
+            onClick={() => { setPaymentFilter(""); setCollaboratorFilter(""); setStatusFilter(""); setSearch(""); }}
+            className="py-2 px-3 rounded-xl text-xs font-medium bg-slate-100 text-slate-600 hover:bg-slate-200"
+          >
+            Limpar filtros
+          </button>
+        )}
       </div>
 
       {/* List */}

@@ -301,6 +301,52 @@ export default function PropertiesPage() {
     }
   }
 
+  // O que impede o imóvel de operar direito. Erro silencioso: só aparece
+  // quando alguém tenta reservar e o preço sai errado ou a vitrine fica vazia.
+  function pendencias(prop: Property): string[] {
+    const faltas: string[] = [];
+    if (!prop.coverPhoto) faltas.push("sem foto de capa");
+    if (!(Number(prop.basePrice) > 0)) faltas.push("sem diária");
+    if (!(Number(prop.cleaningFee) > 0)) faltas.push("sem taxa de limpeza");
+    if (!(Number(prop.commissionRate) > 0)) faltas.push("comissão 0%");
+    if (!prop.city || prop.city === "A definir") faltas.push("sem cidade");
+    return faltas;
+  }
+
+  // 13 dos 15 imóveis estavam com 0% de comissão. Corrigir um a um pela tela
+  // de edição é lento e é fácil deixar metade para trás.
+  async function aplicarComissao() {
+    const digitado = window.prompt(
+      "Taxa de comissão da administradora, em % (ex.: 20).\n\n" +
+      "Vale para reservas novas; as já lançadas mantêm os valores do momento da locação.",
+      "20",
+    );
+    if (digitado === null) return;
+    const rate = Number(digitado.replace(",", "."));
+    if (!Number.isFinite(rate) || rate < 0 || rate > 100) {
+      toast.error("Informe um percentual entre 0 e 100");
+      return;
+    }
+    const zerados = properties.filter((p) => !(Number(p.commissionRate) > 0)).length;
+    const somenteZerados = zerados > 0 && zerados < properties.length
+      ? window.confirm(
+          "Aplicar só nos " + zerados + " imóvel(eis) que estão com 0%?\n\n" +
+          "OK aplica só nesses. Cancelar aplica em todos os imóveis ativos.")
+      : false;
+    try {
+      const res = await apiRequest("/api/properties/commission-rate", {
+        method: "POST",
+        body: JSON.stringify({ rate, somenteZerados }),
+      });
+      const dados = await res.json();
+      if (!res.ok) throw new Error(dados.error);
+      toast.success(dados.alterados ? dados.alterados + " imóvel(eis) atualizado(s)" : "Nenhum imóvel precisava de ajuste");
+      loadData();
+    } catch (erro) {
+      toast.error(erro instanceof Error && erro.message ? erro.message : "Erro ao aplicar a comissão");
+    }
+  }
+
   // Inativo desce para o fim da lista: o dia a dia é com imóvel ativo.
   const ordered = useMemo(
     () => [...properties].sort((a, b) => Number(b.active) - Number(a.active) || a.name.localeCompare(b.name, "pt-BR")),
@@ -327,11 +373,18 @@ export default function PropertiesPage() {
             {properties.length - activeCount > 0 && <> · {properties.length - activeCount} arquivado(s)</>}
           </p>
         </div>
-        {canEdit && (
-          <button onClick={() => { setEditingProperty(null); setShowModal(true); }} className="btn-primary py-2 px-4 text-sm">
-            <Plus size={16} /> Novo
-          </button>
-        )}
+        <div className="flex items-center gap-2">
+          {user?.role === "ADMIN" && properties.length > 0 && (
+            <button onClick={aplicarComissao} className="py-2 px-3 rounded-xl text-xs font-medium bg-purple-50 text-purple-700 hover:bg-purple-100">
+              Comissão em massa
+            </button>
+          )}
+          {canEdit && (
+            <button onClick={() => { setEditingProperty(null); setShowModal(true); }} className="btn-primary py-2 px-4 text-sm">
+              <Plus size={16} /> Novo
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Grid */}
@@ -390,6 +443,13 @@ export default function PropertiesPage() {
                   <MapPin size={12} className="text-slate-400" />
                   <p className="text-sm text-slate-500 truncate">{prop.city}, {prop.state}</p>
                 </div>
+
+                {prop.active && pendencias(prop).length > 0 && (
+                  <p className="mt-1.5 inline-flex items-start gap-1.5 rounded-lg bg-amber-50 px-2 py-1 text-[11px] font-medium text-amber-700">
+                    <span aria-hidden="true">!</span>
+                    <span>Cadastro incompleto: {pendencias(prop).join(", ")}</span>
+                  </p>
+                )}
 
                 {/* Stats */}
                 <div className="flex items-center gap-4 mt-3 text-xs text-slate-500">

@@ -17,10 +17,21 @@ export async function GET(req: NextRequest) {
     const query = new URL(req.url).searchParams;
     const page = Math.max(1, Math.floor(Number(query.get("page")) || 1));
     const limit = Math.min(100, Math.max(1, Math.floor(Number(query.get("limit")) || 20)));
+    const termo = (query.get("q") ?? "").trim().slice(0, 80);
     const where = {
       ...(query.get("propertyId") ? { propertyId: query.get("propertyId")! } : {}),
       ...(query.get("status") ? { status: query.get("status")! } : {}),
       ...(query.get("paymentStatus") ? { paymentStatus: query.get("paymentStatus")! } : {}),
+      // Busca no banco inteiro. Antes a tela filtrava apenas as 20 reservas
+      // da página aberta, então reserva antiga não aparecia por mais certo
+      // que fosse o termo digitado.
+      ...(termo ? { OR: [
+        { code: { contains: termo } },
+        { guestName: { contains: termo } },
+        { guestEmail: { contains: termo } },
+        { guestPhone: { contains: termo } },
+        { property: { name: { contains: termo } } },
+      ] } : {}),
       ...(user.role === "OWNER" || !query.get("collaboratorId") ? {}
         : query.get("collaboratorId") === "none" ? { collaboratorId: null } : { collaboratorId: query.get("collaboratorId")! }),
       ...(user.role === "OWNER" ? { property: { ownerId: user.id } } : {}),
