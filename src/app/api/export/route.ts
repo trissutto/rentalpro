@@ -111,7 +111,21 @@ export async function GET(req: NextRequest) {
       { cabecalho: "Origem", valor: r => r.source },
       ...(user.role === "OWNER" ? [] : [
         { cabecalho: "Colaborador", valor: (r: (typeof linhas)[number]) => r.collaborator?.name ?? null },
-        { cabecalho: "Comissão do colaborador", valor: (r: (typeof linhas)[number]) => r.collaboratorCommission, numero: true },
+        {
+          cabecalho: "Comissão do colaborador",
+          /*
+           * A equipe leva a propria comissao, nao a dos colegas.
+           *
+           * E a MESMA regra que a lista de reservas ja aplica linha por linha
+           * (`ownCommission` em api/reservations) e que a exportacao de
+           * comissoes ja respeitava. Sem isto aqui, baixar a planilha de
+           * reservas era o caminho curto para ver o que a tela esconde — a
+           * restricao existiria so na interface.
+           */
+          valor: (r: (typeof linhas)[number]) =>
+            user.role === "ADMIN" || r.collaboratorId === user.id ? r.collaboratorCommission : null,
+          numero: true,
+        },
       ]),
       { cabecalho: "Nota do hóspede", valor: r => r.reviewRating },
       { cabecalho: "Lançada em", valor: r => dia(r.createdAt) },
@@ -124,6 +138,12 @@ export async function GET(req: NextRequest) {
     const linhas = await prisma.financialTransaction.findMany({
       where: {
         ...(user.role === "OWNER" ? { property: { ownerId: user.id }, category: OWNER_REPASSE } : {}),
+        // Mesma regra: a linha de comissao de um colega nao sai no arquivo da
+        // equipe. O resto do razao sai, porque saber o que a casa deve e paga
+        // faz parte do trabalho.
+        ...(user.role === "TEAM"
+          ? { OR: [{ category: { not: AGENT_COMMISSION } }, { payeeUserId: user.id }] }
+          : {}),
         ...(inicio || fim
           ? {
               OR: [

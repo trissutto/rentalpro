@@ -516,3 +516,63 @@ test("a data que vale para a trava é a do pagamento, que é a que entrou no rel
   assert.equal(estaFechado(null, "2030-03-31"), false);
   assert.equal(estaFechado("2030-03-31", null), false, "sem fechamento, nada está travado");
 });
+
+/* ───── a exportacao nao pode contornar o que a tela esconde ───── */
+
+test("a equipe não exporta a comissão do colega — nem na planilha de reservas", async t => {
+  const h = await harness(t);
+  await h.reserva("minha", "RMINHA11", { colaborador: "equipe" });
+  await h.reserva("dela", "RDELA111", { colaborador: "outra" });
+
+  h.as({ id: "equipe", role: "TEAM", name: "Synthetic Equipe" });
+  const r = await h.exportar("?tipo=reservas");
+  assert.equal(r.res.status, 200);
+
+  const linhas = r.texto.slice(1).split("\r\n").filter(Boolean);
+  const cabecalho = linhas[0].split(";");
+  const coluna = cabecalho.indexOf("Comissão do colaborador");
+  assert.ok(coluna > 0, "a coluna existe para a equipe");
+
+  const porCodigo = Object.fromEntries(linhas.slice(1).map(linha => {
+    const campos = linha.split(";");
+    return [campos[0], campos];
+  }));
+
+  // A reserva da própria pessoa traz o valor; a do colega vem vazia. É a mesma
+  // regra que a lista de reservas aplica linha por linha (ownCommission).
+  assert.equal(porCodigo.RMINHA11[coluna], "400,00");
+  assert.equal(porCodigo.RDELA111[coluna], "",
+    "baixar a planilha não pode ser o caminho curto para ver o que a tela esconde");
+
+  // O nome de quem alugou continua visível: é o que a tela também mostra.
+  const colunaNome = cabecalho.indexOf("Colaborador");
+  assert.equal(porCodigo.RDELA111[colunaNome], "Synthetic Outra");
+});
+
+test("a equipe não exporta o lançamento de comissão do colega no financeiro", async t => {
+  const h = await harness(t);
+  await h.reserva("minha", "RMINHA11", { colaborador: "equipe" });
+  await h.reserva("dela", "RDELA111", { colaborador: "outra" });
+
+  await h.prisma.financialTransaction.create({ data: {
+    id: "com-minha", reservationId: "minha", propertyId: "casa", type: "EXPENSE", category: "AGENT_COMMISSION",
+    description: "Comissão Synthetic Equipe — reserva RMINHA11", amount: 400, payeeUserId: "equipe", isPaid: false,
+  } });
+  await h.prisma.financialTransaction.create({ data: {
+    id: "com-dela", reservationId: "dela", propertyId: "casa", type: "EXPENSE", category: "AGENT_COMMISSION",
+    description: "Comissão Synthetic Outra — reserva RDELA111", amount: 400, payeeUserId: "outra", isPaid: false,
+  } });
+
+  h.as({ id: "equipe", role: "TEAM", name: "Synthetic Equipe" });
+  const r = await h.exportar("?tipo=financeiro");
+  assert.equal(r.res.status, 200);
+  assert.ok(r.texto.includes("Comissão Synthetic Equipe"), "a própria sai");
+  assert.equal(r.texto.includes("Comissão Synthetic Outra"), false, "a do colega não sai");
+  // O resto do razão continua saindo: saber o que a casa deve faz parte do trabalho.
+  assert.ok(r.texto.includes("OWNER_REPASSE"), "repasse ao proprietário continua no arquivo");
+
+  // Para o administrador, as duas.
+  h.as({ id: "admin", role: "ADMIN", name: "Synthetic Admin" });
+  const doAdmin = await h.exportar("?tipo=financeiro");
+  assert.ok(doAdmin.texto.includes("Comissão Synthetic Outra"));
+});
