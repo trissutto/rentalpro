@@ -20,7 +20,10 @@ export async function GET(req: NextRequest) {
   const denied = checkCronSecret(new URL(req.url).searchParams.get("secret"));
   if (denied) return denied;
 
-  const resultados = await applyDbStatements(sql => prisma.$executeRawUnsafe(sql));
+  const resultados = await applyDbStatements(
+    sql => prisma.$executeRawUnsafe(sql),
+    sql => prisma.$queryRawUnsafe(sql),
+  );
   const falhas = resultados.filter(r => r.status === "falhou").length;
 
   const escapar = (texto: string) =>

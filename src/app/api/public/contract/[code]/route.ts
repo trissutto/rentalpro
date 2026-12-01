@@ -125,8 +125,27 @@ async function generateContractPdf(r: any): Promise<Buffer> {
   const checkInTime = r.property.checkInTime || "14:00";
   const checkOutTime = r.property.checkOutTime || "12:00";
 
+  /**
+   * Escapa um valor que vai para dentro do script Python.
+   *
+   * São duas camadas, e as duas são necessárias:
+   *
+   * 1. Barra, aspas e quebra de linha: senão o valor sai do literal Python e
+   *    passa a ser código. Isto já existia.
+   *
+   * 2. `&`, `<` e `>`: o `Paragraph` do reportlab interpreta marcação — `<b>`,
+   *    `<i>` e também `<img src=...>`, que faz o PDF buscar um arquivo ou uma
+   *    URL. Sem isto, um hóspede que se cadastrasse como
+   *    `<img src="/app/prisma/dev.db"/>` no formulário público teria o nome
+   *    interpretado na geração do contrato. As tags que o contrato realmente
+   *    usa são escritas no código, nunca vindas do banco.
+   */
   const safe = (s: string | null | undefined) =>
-    (s || "").replace(/\\/g, "\\\\").replace(/'/g, "\\'").replace(/"/g, '\\"').replace(/\n/g, " ");
+    (s || "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/\\/g, "\\\\").replace(/'/g, "\\'").replace(/"/g, '\\"').replace(/\n/g, " ");
 
   // Build rules list
   const defaultRules = [

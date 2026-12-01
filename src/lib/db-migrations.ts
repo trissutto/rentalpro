@@ -79,6 +79,12 @@ const COLUNAS: DbStatement[] = [
   { label: "properties.checkOutTime", sql: `ALTER TABLE properties ADD COLUMN checkOutTime TEXT DEFAULT '12:00'` },
   { label: "financial_transactions.propertyId", sql: `ALTER TABLE financial_transactions ADD COLUMN propertyId TEXT` },
 
+  // Promoções: estas duas eram criadas por um `ensureColumns` que rodava um
+  // ALTER TABLE a CADA requisição de três rotas diferentes, cada uma com a sua
+  // lista. Agora vêm daqui, uma vez, no arranque.
+  { label: "promotions.imageUrl", sql: `ALTER TABLE promotions ADD COLUMN imageUrl TEXT` },
+  { label: "promotions.showAsPopup", sql: `ALTER TABLE promotions ADD COLUMN showAsPopup BOOLEAN NOT NULL DEFAULT false` },
+
   // Comissão do colaborador (01/12/2026).
   { label: "users.commissionRate", sql: `ALTER TABLE users ADD COLUMN commissionRate REAL NOT NULL DEFAULT 0` },
   { label: "reservations.collaboratorId", sql: `ALTER TABLE reservations ADD COLUMN collaboratorId TEXT` },
@@ -116,18 +122,62 @@ export interface DbStatementResult {
   erro?: string;
 }
 
+const ADD_COLUMN = /^ALTER TABLE\s+(\w+)\s+ADD COLUMN\s+(\w+)/i;
+
 /**
  * Aplica a estrutura. Nunca lança: um banco que já está em dia devolve tudo
  * como "existia", e uma instrução que falha não impede as seguintes.
+ *
+ * `consultar` é opcional e serve só para calar o log. Sem ele, cada coluna que
+ * já existe faz o SQLite recusar o ALTER TABLE, e o Prisma registra isso como
+ * erro: a partir do segundo arranque o log abre com dezenas de linhas
+ * vermelhas normais. O problema não é a feiura — é que uma falha de verdade
+ * passa a ser indistinguível do barulho. Com ele, pergunta-se ao banco antes
+ * de tentar.
+ *
+ * Tabela que não existe continua caindo no caminho do erro, e deve: aí o aviso
+ * é legítimo.
  */
 export async function applyDbStatements(
   executar: (sql: string) => Promise<unknown>,
+  consultar?: (sql: string) => Promise<unknown>,
 ): Promise<DbStatementResult[]> {
   const resultados: DbStatementResult[] = [];
+
+  /** Colunas por tabela, perguntadas ao banco uma vez só. */
+  const colunasDe = new Map<string, Set<string> | null>();
+  async function colunas(tabela: string): Promise<Set<string> | null> {
+    if (colunasDe.has(tabela)) return colunasDe.get(tabela)!;
+    let conhecidas: Set<string> | null = null;
+    if (consultar) {
+      try {
+        const linhas = await consultar(`PRAGMA table_info(${tabela})`);
+        // Tabela ausente devolve lista vazia: aí não se sabe nada e deixa tentar.
+        if (Array.isArray(linhas) && linhas.length) {
+          conhecidas = new Set(linhas.map(linha => String((linha as { name?: unknown }).name ?? "")));
+        }
+      } catch {
+        conhecidas = null;
+      }
+    }
+    colunasDe.set(tabela, conhecidas);
+    return conhecidas;
+  }
+
   for (const { sql, label } of DB_STATEMENTS) {
+    const alvo = ADD_COLUMN.exec(sql.trim());
+    if (alvo) {
+      const conhecidas = await colunas(alvo[1]);
+      if (conhecidas?.has(alvo[2])) {
+        resultados.push({ label, status: "existia" });
+        continue;
+      }
+    }
     try {
       await executar(sql);
       resultados.push({ label, status: "aplicado" });
+      // A coluna nova passa a existir para as instruções seguintes.
+      if (alvo) colunasDe.get(alvo[1])?.add(alvo[2]);
     } catch (erro: unknown) {
       const mensagem = erro instanceof Error ? erro.message : String(erro);
       resultados.push(

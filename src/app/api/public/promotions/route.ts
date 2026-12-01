@@ -1,18 +1,8 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 
-async function ensureColumns() {
-  const cols = ["imageUrl TEXT", "showAsPopup INTEGER DEFAULT 0"];
-  for (const col of cols) {
-    try {
-      await (prisma as any).$executeRawUnsafe(`ALTER TABLE promotions ADD COLUMN ${col}`);
-    } catch { /* já existe */ }
-  }
-}
-
 export async function GET() {
   try {
-    await ensureColumns();
 
     const all = await (prisma as any).$queryRawUnsafe(
       `SELECT * FROM promotions WHERE active = 1 ORDER BY "order" ASC`

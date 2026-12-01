@@ -7,7 +7,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import {
   LayoutDashboard, Calendar, Sparkles, Home, DollarSign,
   Users, Settings, Bell, LogOut, ChevronDown, UserCog, Package, DoorOpen, ClipboardList,
-  BarChart2, Receipt, CreditCard, Megaphone, Menu, X, HandCoins, BellRing,
+  BarChart2, Receipt, CreditCard, Megaphone, Menu, X, HandCoins, BellRing, FileText,
 } from "lucide-react";
 import { apiRequest, useAuthStore } from "@/hooks/useAuth";
 import { cn } from "@/lib/utils";
@@ -27,6 +27,15 @@ interface NavGroup {
   adminOnly?: boolean;
   items: NavItem[];
 }
+
+/**
+ * Telas que o proprietario ve, apesar de morarem em grupos de administracao.
+ *
+ * Repasses e Extrato recortam por imovel no servidor: o proprietario ve o que
+ * e dele, e nunca pagamento de faxina. Sem esta lista, a tela existiria e nao
+ * teria como chegar nela.
+ */
+const PARA_PROPRIETARIO = ["/repasses", "/extrato"];
 
 const topItems: NavItem[] = [
   { href: "/home", icon: LayoutDashboard, label: "Painel" },
@@ -57,6 +66,8 @@ const groups: NavGroup[] = [
       { href: "/expenses", icon: Receipt, label: "Despesas" },
       { href: "/payments", icon: CreditCard, label: "Parcelamentos" },
       { href: "/commissions", icon: HandCoins, label: "Comissões" },
+      { href: "/repasses", icon: Receipt, label: "Repasses" },
+      { href: "/extrato", icon: FileText, label: "Extrato do dono" },
     ],
   },
   {
@@ -211,7 +222,13 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     return !item.adminOnly || isAdmin;
   });
 
-  const visibleGroups = groups.filter(g => !g.adminOnly || isAdmin);
+  const visibleGroups = groups
+    .map(grupo => (
+      // Proprietario entra no grupo financeiro apenas pelas telas que recortam
+      // por imovel dele; o resto do grupo continua so para administrador.
+      isOwner ? { ...grupo, items: grupo.items.filter(item => PARA_PROPRIETARIO.includes(item.href)) } : grupo
+    ))
+    .filter(g => (isOwner ? g.items.length > 0 : !g.adminOnly || isAdmin));
   const visibleBottomItems = bottomItems.filter(i => !i.adminOnly || isAdmin);
 
   function handleLogout() { logout(); router.push("/login"); }

@@ -46,6 +46,7 @@ export interface Recibo {
 
 const SCRIPT = String.raw`
 import json, sys
+from xml.sax.saxutils import escape
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.units import mm
 from reportlab.lib import colors
@@ -55,6 +56,14 @@ from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, Tabl
 
 dados = json.load(open(sys.argv[1], encoding="utf-8"))
 saida = sys.argv[2]
+
+# Paragraph do reportlab interpreta marcacao: <b>, <i> e tambem <img src=...>,
+# que faria o PDF buscar um arquivo ou uma URL. Nenhum texto que veio do banco
+# pode chegar cru ali — o nome do hospede, por exemplo, e digitado no
+# formulario publico. Toda interpolacao passa por esc(); as unicas tags que
+# sobrevivem sao as escritas aqui, no codigo.
+def esc(valor):
+    return escape("" if valor is None else str(valor))
 
 TINTA = colors.HexColor("#0f1d26")
 FRACA = colors.HexColor("#5a6b77")
@@ -72,25 +81,25 @@ ass_s = ParagraphStyle("ass", fontName="Helvetica", fontSize=8.5, textColor=FRAC
 pe_s = ParagraphStyle("pe", fontName="Helvetica", fontSize=7.5, textColor=FRACA, alignment=TA_CENTER)
 
 doc = SimpleDocTemplate(saida, pagesize=A4, leftMargin=22*mm, rightMargin=22*mm, topMargin=20*mm, bottomMargin=18*mm,
-                        title=dados["titulo"], author=dados["pagador"])
+                        title=str(dados["titulo"]), author=str(dados["pagador"]))
 story = []
 
-story.append(Paragraph(dados["titulo"], titulo_s))
+story.append(Paragraph(esc(dados["titulo"]), titulo_s))
 if dados.get("subtitulo"):
-    story.append(Paragraph(dados["subtitulo"], sub_s))
+    story.append(Paragraph(esc(dados["subtitulo"]), sub_s))
 else:
     story.append(Spacer(1, 10))
 
-story.append(Paragraph(dados["valor"], valor_s))
+story.append(Paragraph(esc(dados["valor"]), valor_s))
 story.append(Paragraph("VALOR RECEBIDO", rotulo_s))
 
 doc_rec = dados["recebedor"].get("documento")
-quem = dados["recebedor"]["nome"] + ((", CPF/CNPJ " + doc_rec) if doc_rec else "")
+quem = esc(dados["recebedor"]["nome"]) + ((", CPF/CNPJ " + esc(doc_rec)) if doc_rec else "")
 story.append(Paragraph(
-    "Recebi de <b>" + dados["pagador"] + "</b> a quantia de <b>" + dados["valor"] + "</b>, "
-    "referente a " + dados["referencia"] + ", dando plena e geral quitação do valor acima.", corpo_s))
+    "Recebi de <b>" + esc(dados["pagador"]) + "</b> a quantia de <b>" + esc(dados["valor"]) + "</b>, "
+    "referente a " + esc(dados["referencia"]) + ", dando plena e geral quitação do valor acima.", corpo_s))
 
-linhas = [[Paragraph(l["rotulo"], cell_s), Paragraph(l["valor"], cell_b if l.get("destaque") else cell_s)]
+linhas = [[Paragraph(esc(l["rotulo"]), cell_s), Paragraph(esc(l["valor"]), cell_b if l.get("destaque") else cell_s)]
           for l in dados["linhas"]]
 if linhas:
     tabela = Table(linhas, colWidths=[62*mm, None])
@@ -110,12 +119,12 @@ if linhas:
     story.append(tabela)
 
 story.append(Spacer(1, 22))
-story.append(Paragraph("Itanhaém/SP, " + dados["data"], ParagraphStyle("data", parent=corpo_s, alignment=TA_RIGHT)))
+story.append(Paragraph("Itanhaém/SP, " + esc(dados["data"]), ParagraphStyle("data", parent=corpo_s, alignment=TA_RIGHT)))
 story.append(Spacer(1, 26))
 
 assinaturas = Table([
     ["", ""],
-    [Paragraph(quem, ass_s), Paragraph(dados["pagador"], ass_s)],
+    [Paragraph(quem, ass_s), Paragraph(esc(dados["pagador"]), ass_s)],
 ], colWidths=[None, None], rowHeights=[16*mm, None])
 assinaturas.setStyle(TableStyle([
     ("LINEABOVE", (0, 1), (0, 1), 0.6, TINTA),
@@ -127,7 +136,7 @@ assinaturas.setStyle(TableStyle([
 story.append(assinaturas)
 
 story.append(Spacer(1, 18))
-story.append(Paragraph(dados["rodape"], pe_s))
+story.append(Paragraph(esc(dados["rodape"]), pe_s))
 
 doc.build(story)
 `;

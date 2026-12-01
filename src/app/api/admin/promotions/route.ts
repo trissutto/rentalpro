@@ -2,20 +2,9 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getAuthUser } from "@/lib/auth";
 
-async function ensureColumns() {
-  const cols = ["imageUrl TEXT", "showAsPopup INTEGER DEFAULT 0"];
-  for (const col of cols) {
-    try {
-      await (prisma as any).$executeRawUnsafe(`ALTER TABLE promotions ADD COLUMN ${col}`);
-    } catch { /* já existe */ }
-  }
-}
-
 export async function GET(req: NextRequest) {
   const user = await getAuthUser(req);
   if (!user) return NextResponse.json({ error: "Não autorizado" }, { status: 401 });
-
-  await ensureColumns();
 
   const promotions = await (prisma as any).$queryRawUnsafe(
     `SELECT * FROM promotions ORDER BY "order" ASC`
@@ -31,8 +20,6 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   const user = await getAuthUser(req);
   if (!user || user.role === "OWNER") return NextResponse.json({ error: "Sem permissão" }, { status: 403 });
-
-  await ensureColumns();
 
   const body = await req.json();
   const { title, subtitle, description, emoji, bgGradient, textColor, ctaText, ctaUrl, imageUrl, showAsPopup, startDate, endDate, active, order } = body;

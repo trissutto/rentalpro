@@ -25,7 +25,10 @@ async function runMigrations() {
   if (globalForPrisma.migrationDone) return;
   globalForPrisma.migrationDone = true;
 
-  const resultados = await applyDbStatements(sql => prisma.$executeRawUnsafe(sql));
+  const resultados = await applyDbStatements(
+    sql => prisma.$executeRawUnsafe(sql),
+    sql => prisma.$queryRawUnsafe(sql),
+  );
   for (const { label, status, erro } of resultados) {
     if (status === "aplicado") console.log(`[migration] ✅ ${label}`);
     else if (status === "falhou" && erro && !jaExiste(erro)) console.warn(`[migration] ⚠ ${label}:`, erro);

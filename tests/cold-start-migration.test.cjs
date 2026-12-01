@@ -131,6 +131,51 @@ test("o arranque e a rota manual usam a mesma lista, não duas cópias", () => {
   }
 });
 
+test("coluna que já existe nem chega a ser tentada, para o log não virar barulho", async () => {
+  // Sem a consulta prévia, cada coluna existente fazia o SQLite recusar o
+  // ALTER TABLE e o Prisma registrar erro: a partir do segundo arranque o log
+  // abria com dezenas de linhas vermelhas normais, e uma falha de verdade
+  // ficava indistinguível do barulho.
+  const ts = require("typescript");
+  const modulo = { exports: {} };
+  const js = ts.transpileModule(fonte, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  new Function("exports", "module", "require", js)(modulo.exports, modulo, require);
+  const { applyDbStatements, DB_STATEMENTS } = modulo.exports;
+
+  const alters = DB_STATEMENTS.filter(s => /ALTER TABLE/i.test(s.sql));
+  assert.ok(alters.length > 0);
+
+  // Banco de mentira que já tem todas as colunas.
+  const tentadas = [];
+  const colunasPorTabela = new Map();
+  for (const { sql } of alters) {
+    const achado = /ALTER TABLE\s+(\w+)\s+ADD COLUMN\s+(\w+)/i.exec(sql);
+    if (!achado) continue;
+    if (!colunasPorTabela.has(achado[1])) colunasPorTabela.set(achado[1], []);
+    colunasPorTabela.get(achado[1]).push({ name: achado[2] });
+  }
+
+  const resultados = await applyDbStatements(
+    async sql => { tentadas.push(sql); },
+    async sql => {
+      const tabela = /PRAGMA table_info\((\w+)\)/.exec(sql);
+      return tabela ? (colunasPorTabela.get(tabela[1]) ?? []) : [];
+    },
+  );
+
+  assert.equal(tentadas.some(sql => /ALTER TABLE/i.test(sql)), false,
+    "nenhum ALTER TABLE deveria ser tentado quando a coluna já existe");
+  const existiam = resultados.filter(r => r.status === "existia").length;
+  assert.equal(existiam, alters.length, "toda coluna existente tem de ser reportada como 'existia'");
+
+  // Sem a consulta, o comportamento antigo segue valendo: tenta tudo.
+  tentadas.length = 0;
+  await applyDbStatements(async sql => { tentadas.push(sql); });
+  assert.equal(tentadas.filter(sql => /ALTER TABLE/i.test(sql)).length, alters.length);
+});
+
 test("a tabela de auditoria guarda o antes, o depois e o autor", () => {
   const auditoria = Prisma.dmmf.datamodel.models.find(m => (m.dbName || m.name) === "audit_logs");
   assert.ok(auditoria, "audit_logs não existe no schema");

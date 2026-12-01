@@ -48,18 +48,6 @@ function parseMoney(value: string | number | undefined): number {
   return parseFloat(String(value).replace(/\./g, "").replace(",", ".")) || 0;
 }
 
-/** Ensure the three capacity columns exist in SQLite */
-async function ensureCapacityColumns() {
-  const stmts = [
-    `ALTER TABLE properties ADD COLUMN idealGuests   INTEGER NOT NULL DEFAULT 2`,
-    `ALTER TABLE properties ADD COLUMN maxGuests     INTEGER NOT NULL DEFAULT 6`,
-    `ALTER TABLE properties ADD COLUMN extraGuestFee REAL    NOT NULL DEFAULT 0`,
-  ];
-  for (const sql of stmts) {
-    try { await prisma.$executeRawUnsafe(sql); } catch { /* already exists */ }
-  }
-}
-
 export async function PUT(req: NextRequest, { params }: { params: { id: string } }) {
   const user = await getAuthUser(req);
   if (!user || user.role === "OWNER") {
@@ -126,7 +114,6 @@ export async function PUT(req: NextRequest, { params }: { params: { id: string }
         (property as Record<string, unknown>).extraGuestFee = egf;
       } catch {
         // Columns missing — create them and retry
-        await ensureCapacityColumns();
         await prisma.$executeRawUnsafe(
           `UPDATE properties SET idealGuests = ?, maxGuests = ?, extraGuestFee = ? WHERE id = ?`,
           ig, mg, egf, params.id

@@ -3,20 +3,9 @@ import { prisma } from "@/lib/prisma";
 import { getAuthUser } from "@/lib/auth";
 
 // Garante que as colunas extras existem
-async function ensureColumns() {
-  const cols = ["imageUrl TEXT", "showAsPopup INTEGER DEFAULT 0"];
-  for (const col of cols) {
-    try {
-      await (prisma as any).$executeRawUnsafe(`ALTER TABLE promotions ADD COLUMN ${col}`);
-    } catch { /* coluna já existe */ }
-  }
-}
-
 export async function PATCH(req: NextRequest, { params }: { params: { id: string } }) {
   const user = await getAuthUser(req);
   if (!user || user.role === "OWNER") return NextResponse.json({ error: "Sem permissão" }, { status: 403 });
-
-  await ensureColumns();
 
   const body = await req.json();
   const {

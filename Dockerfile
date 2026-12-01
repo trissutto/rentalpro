@@ -36,8 +36,12 @@ RUN npm run build
 
 # Etapa 3: Runner
 FROM node:20-alpine AS runner
+# O reportlab gera o contrato e os recibos em PDF. A versão fica presa numa
+# faixa em vez de solta: versões anteriores à 3.6.13 avaliavam expressões na
+# tag <para color=...>, o que transforma marcação injetada em código. O código
+# já escapa tudo que vem do banco, mas um piso de versão é a segunda tranca.
 RUN apk add --no-cache openssl su-exec python3 py3-pip \
-    && pip3 install --break-system-packages reportlab
+    && pip3 install --break-system-packages 'reportlab>=4.1,<5'
 WORKDIR /app
 
 ENV NODE_ENV production
