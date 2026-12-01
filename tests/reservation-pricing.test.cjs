@@ -53,6 +53,14 @@ async function setup(t, options = {}) {
       require(name) {
         if (Object.hasOwn(external, name)) return external[name];
         if (name.startsWith("@/")) return load("src/" + name.slice(2) + ".ts");
+        // Modulos de src/lib se importam por caminho relativo. O mock declarado
+        // como "@/lib/x" tambem precisa valer quando o import e "./x".
+        if (name.startsWith(".")) {
+          const resolved = path.posix.normalize(path.posix.join(path.posix.dirname(file), name));
+          const alias = "@/" + resolved.replace(/^src\//, "");
+          if (Object.hasOwn(external, alias)) return external[alias];
+          return load(resolved + ".ts");
+        }
         throw new Error("Unexpected module: " + name);
       },
     });

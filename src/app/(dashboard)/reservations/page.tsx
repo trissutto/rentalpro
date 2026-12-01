@@ -5,7 +5,9 @@ import { motion, AnimatePresence } from "framer-motion";
 import {
   Plus, Search, Filter, X, Calendar, User, DollarSign,
   MapPin, Moon, Phone, Mail, FileText, ChevronDown, Loader2,
+  UserCheck, BadgeDollarSign, Wallet,
 } from "lucide-react";
+import Link from "next/link";
 import { apiRequest } from "@/hooks/useAuth";
 import { cn, formatCurrency, formatDate, getStatusColor, getStatusLabel } from "@/lib/utils";
 import toast from "react-hot-toast";
@@ -28,6 +30,30 @@ interface Reservation {
   notes?: string;
   property: { id: string; name: string; city: string };
   cleaning?: { id: string; status: string } | null;
+  paymentStatus?: string;
+  collaboratorId?: string | null;
+  collaboratorRate?: number;
+  collaboratorCommission?: number;
+  collaborator?: { id: string; name: string } | null;
+  finance?: ReservationFinance;
+}
+
+interface ReservationFinance {
+  guestPaid: number;
+  guestBalance: number;
+  nextInstallment?: { seq: number; label: string; amount: number; dueDate: string; overdue: boolean } | null;
+  ownerRepasse?: { amount: number; isPaid: boolean } | null;
+  commission?: { status: string; amount: number; rate: number; paidAt: string | null; transactionId: string | null; receiptUrl: string | null };
+}
+
+interface TeamMember { id: string; name: string; role: string; commissionRate?: number }
+
+/** Situação da comissão do colaborador, nas mesmas palavras do painel de comissões. */
+const COMMISSION_BADGE: Record<string, { label: string; className: string }> = {
+  FORECAST: { label: "Comissão prevista", className: "bg-amber-100 text-amber-700" },
+  PAYABLE: { label: "Comissão a pagar", className: "bg-blue-100 text-blue-700" },
+  PAID: { label: "Comissão paga", className: "bg-emerald-100 text-emerald-700" },
+  VOID: { label: "Comissão cancelada", className: "bg-slate-100 text-slate-400" },
 }
 
 interface Property {
@@ -55,6 +81,8 @@ export default function ReservationsPage() {
   const [selectedRes, setSelectedRes] = useState<Reservation | null>(null);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
+  const [team, setTeam] = useState<TeamMember[]>([]);
+  const [savingCollaborator, setSavingCollaborator] = useState(false);
 
   useEffect(() => {
     loadData();
@@ -62,7 +90,40 @@ export default function ReservationsPage() {
 
   useEffect(() => {
     apiRequest("/api/properties").then((r) => r.json()).then((d) => setProperties(d.properties));
-  }, []);
+    if (user?.role === "ADMIN") {
+      apiRequest("/api/auth/users")
+        .then((r) => r.json())
+        .then((d) => setTeam((d.users ?? []).filter((member: TeamMember) => member.role !== "OWNER")))
+        .catch(() => {});
+    }
+  }, [user?.role]);
+
+  // Quem alugou: a taxa vem do cadastro do colaborador e o servidor recalcula a comissão.
+  async function setCollaborator(id: string, collaboratorId: string) {
+    setSavingCollaborator(true);
+    try {
+      const res = await apiRequest("/api/reservations/" + id, {
+        method: "PATCH",
+        body: JSON.stringify({ collaboratorId: collaboratorId || null }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error);
+      const updated = data.reservation;
+      const patch = {
+        collaboratorId: updated.collaboratorId,
+        collaboratorRate: updated.collaboratorRate,
+        collaboratorCommission: updated.collaboratorCommission,
+        collaborator: team.find((member) => member.id === updated.collaboratorId) ?? null,
+      };
+      setReservations((prev) => prev.map((r) => r.id === id ? { ...r, ...patch } : r));
+      setSelectedRes((prev) => prev && prev.id === id ? { ...prev, ...patch } : prev);
+      toast.success(collaboratorId ? "Colaborador definido" : "Colaborador removido");
+    } catch (error) {
+      toast.error(error instanceof Error && error.message ? error.message : "Erro ao definir colaborador");
+    } finally {
+      setSavingCollaborator(false);
+    }
+  }
 
   async function loadData() {
     setLoading(true);
@@ -186,6 +247,36 @@ export default function ReservationsPage() {
                       <Moon size={11} /> {res.nights}d
                     </span>
                   </div>
+                  {(res.finance || res.collaborator) && (
+                    <div className="flex flex-wrap items-center gap-1.5 mt-2">
+                      {res.collaborator ? (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-600">
+                          <UserCheck size={10} /> {res.collaborator.name}
+                        </span>
+                      ) : canEdit && (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-orange-50 px-2 py-0.5 text-[10px] font-medium text-orange-600">
+                          <UserCheck size={10} /> Sem colaborador
+                        </span>
+                      )}
+                      {res.finance && (
+                        <span className={cn("inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium",
+                          res.finance.guestBalance <= 0 ? "bg-emerald-100 text-emerald-700" : "bg-amber-100 text-amber-700")}>
+                          <Wallet size={10} />
+                          {res.finance.guestBalance <= 0
+                            ? "Hóspede quitou"
+                            : "Falta " + formatCurrency(res.finance.guestBalance)}
+                        </span>
+                      )}
+                      {res.finance?.commission && COMMISSION_BADGE[res.finance.commission.status] && (
+                        <span className={cn("inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium",
+                          COMMISSION_BADGE[res.finance.commission.status].className)}>
+                          <BadgeDollarSign size={10} />
+                          {COMMISSION_BADGE[res.finance.commission.status].label}
+                          {res.finance.commission.amount > 0 && " · " + formatCurrency(res.finance.commission.amount)}
+                        </span>
+                      )}
+                    </div>
+                  )}
                 </div>
                 <div className="text-right flex-shrink-0">
                   <p className="font-bold text-slate-900">{formatCurrency(Number(res.totalAmount))}</p>
@@ -274,6 +365,68 @@ export default function ReservationsPage() {
                   <p className="text-xs text-brand-400 mt-1">Fonte: {getStatusLabel(selectedRes.source)}</p>
                 </div>
 
+                {/* Quem alugou e situação do dinheiro */}
+                {canEdit && (
+                  <div className="p-4 bg-slate-50 rounded-2xl space-y-3">
+                    <p className="text-xs font-semibold text-slate-400 uppercase">Colaborador que alugou</p>
+                    {user?.role === "ADMIN" ? (
+                      <select
+                        className="input-base py-2 text-sm"
+                        value={selectedRes.collaboratorId ?? ""}
+                        disabled={savingCollaborator}
+                        onChange={(e) => setCollaborator(selectedRes.id, e.target.value)}
+                      >
+                        <option value="">Sem colaborador</option>
+                        {team.map((member) => (
+                          <option key={member.id} value={member.id}>
+                            {member.name}{member.commissionRate ? " (" + member.commissionRate + "%)" : " (sem taxa)"}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <p className="text-sm font-medium text-slate-700">{selectedRes.collaborator?.name ?? "Não informado"}</p>
+                    )}
+                    {selectedRes.finance && (
+                      <div className="grid grid-cols-2 gap-2 text-xs">
+                        <div className="rounded-xl bg-white px-3 py-2">
+                          <p className="text-[10px] uppercase text-slate-400">Hóspede pagou</p>
+                          <p className="font-bold text-slate-800">{formatCurrency(selectedRes.finance.guestPaid)}</p>
+                        </div>
+                        <div className="rounded-xl bg-white px-3 py-2">
+                          <p className="text-[10px] uppercase text-slate-400">Falta receber</p>
+                          <p className={cn("font-bold", selectedRes.finance.guestBalance > 0 ? "text-amber-600" : "text-emerald-600")}>
+                            {formatCurrency(selectedRes.finance.guestBalance)}
+                          </p>
+                        </div>
+                        {selectedRes.finance.commission && selectedRes.finance.commission.status !== "NONE" && (
+                          <div className="rounded-xl bg-white px-3 py-2">
+                            <p className="text-[10px] uppercase text-slate-400">
+                              Comissão ({selectedRes.finance.commission.rate}%)
+                            </p>
+                            <p className="font-bold text-slate-800">{formatCurrency(selectedRes.finance.commission.amount)}</p>
+                            <p className="text-[10px] text-slate-400">
+                              {COMMISSION_BADGE[selectedRes.finance.commission.status]?.label ?? "—"}
+                              {selectedRes.finance.commission.paidAt && " em " + formatDate(selectedRes.finance.commission.paidAt)}
+                            </p>
+                          </div>
+                        )}
+                        {selectedRes.finance.ownerRepasse && (
+                          <div className="rounded-xl bg-white px-3 py-2">
+                            <p className="text-[10px] uppercase text-slate-400">Repasse proprietário</p>
+                            <p className="font-bold text-slate-800">{formatCurrency(selectedRes.finance.ownerRepasse.amount)}</p>
+                            <p className="text-[10px] text-slate-400">{selectedRes.finance.ownerRepasse.isPaid ? "Pago" : "Em aberto"}</p>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                    {user?.role === "ADMIN" && (
+                      <Link href="/commissions" className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 hover:underline">
+                        <BadgeDollarSign size={12} /> Abrir painel de comissões
+                      </Link>
+                    )}
+                  </div>
+                )}
+
                 {/* Notes */}
                 {selectedRes.notes && (
                   <div className="p-3 bg-amber-50 rounded-xl">
@@ -310,6 +463,7 @@ export default function ReservationsPage() {
         {showModal && (
           <NewReservationModal
             properties={properties}
+            team={team}
             onClose={() => setShowModal(false)}
             onCreated={() => { setShowModal(false); loadData(); }}
           />
@@ -319,15 +473,16 @@ export default function ReservationsPage() {
   );
 }
 
-function NewReservationModal({ properties, onClose, onCreated }: {
+function NewReservationModal({ properties, team, onClose, onCreated }: {
   properties: Property[];
+  team: TeamMember[];
   onClose: () => void;
   onCreated: () => void;
 }) {
   const [form, setForm] = useState({
     propertyId: "", guestName: "", guestEmail: "", guestPhone: "", guestCount: 2,
     checkIn: "", checkOut: "", source: "DIRECT", notes: "",
-    manualTotal: "",
+    manualTotal: "", collaboratorId: "",
   });
   const [loading, setLoading] = useState(false);
   const [quote, setQuote] = useState<{ key: string; totalAmount: number; cleaningFee: number; commission: number; ownerAmount: number; diarias: number } | null>(null);
@@ -365,7 +520,8 @@ function NewReservationModal({ properties, onClose, onCreated }: {
     try {
       const res = await apiRequest("/api/reservations", {
         method: "POST",
-        body: JSON.stringify({ ...form, manualTotal: form.manualTotal === "" ? undefined : Number(form.manualTotal), expectedTotal: currentQuote.totalAmount }),
+        body: JSON.stringify({ ...form, collaboratorId: form.collaboratorId || null,
+          manualTotal: form.manualTotal === "" ? undefined : Number(form.manualTotal), expectedTotal: currentQuote.totalAmount }),
       });
       const data = await res.json();
       if (data.code === "PRICE_CHANGED" && data.quote) setQuote({ ...data.quote, key: quoteKey });
@@ -424,6 +580,21 @@ function NewReservationModal({ properties, onClose, onCreated }: {
           <div>
             <label className="block text-sm font-medium text-slate-700 mb-1.5">Telefone</label>
             <input type="tel" className="input-base" placeholder="(11) 99999-9999" value={form.guestPhone} onChange={(e) => updateForm("guestPhone", e.target.value)} />
+          </div>
+
+          <div>
+            <label className="block text-sm font-medium text-slate-700 mb-1.5">Quem alugou (colaborador)</label>
+            <select className="input-base" value={form.collaboratorId} onChange={(e) => updateForm("collaboratorId", e.target.value)}>
+              <option value="">Sem colaborador</option>
+              {team.map((member) => (
+                <option key={member.id} value={member.id}>
+                  {member.name}{member.commissionRate ? " — " + member.commissionRate + "% de comissão" : " — sem taxa cadastrada"}
+                </option>
+              ))}
+            </select>
+            <p className="mt-1 text-xs text-slate-400">
+              A comissão é calculada sobre o total menos a limpeza e fica a pagar quando o hóspede quitar a reserva.
+            </p>
           </div>
 
           {/* Guest count selector */}

@@ -19,6 +19,7 @@ interface UserItem {
   phone?: string;
   role: string;
   specialty?: string;
+  commissionRate?: number;
   createdAt: string;
 }
 
@@ -62,6 +63,7 @@ function UserModal({
     password:  "",
     role:      editing?.role      || "TEAM",
     specialty: editing?.specialty || "Limpeza",
+    commissionRate: String(editing?.commissionRate ?? 0),
   });
   const [loading, setLoading] = useState(false);
   const [showPass, setShowPass] = useState(false);
@@ -185,6 +187,17 @@ function UserModal({
             <label className="block text-sm font-medium text-slate-700 mb-1.5">Telefone / WhatsApp</label>
             <input type="tel" className="input-base" placeholder="(11) 99999-9999" value={form.phone}
               onChange={(e) => set("phone", e.target.value)} />
+          </div>
+
+          {/* Comissao do colaborador */}
+          <div>
+            <label className="block text-sm font-medium text-slate-700 mb-1.5">Comissão por locação (%)</label>
+            <input type="number" min={0} max={100} step="0.5" className="input-base" placeholder="0"
+              value={form.commissionRate} onChange={(e) => set("commissionRate", e.target.value)} />
+            <p className="mt-1 text-xs text-slate-400">
+              Aplicada sobre o total da reserva menos a taxa de limpeza. Vem preenchida ao lançar uma reserva
+              no nome desta pessoa e pode ser ajustada caso a caso. Alterar aqui não muda reserva já lançada.
+            </p>
           </div>
 
           {/* Senha */}

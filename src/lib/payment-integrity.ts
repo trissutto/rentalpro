@@ -3,6 +3,8 @@ import type { Prisma } from "@prisma/client";
 import { prisma } from "./prisma";
 import { limparToken } from "./pagbank";
 import { assertReservationAvailability, isReservationHoldExpired, ReservationAvailabilityError } from "./reservation-availability";
+import { syncCommissionLedger } from "./commission";
+import { guestPaidAmount } from "./reservation-finance";
 
 export type Gateway = "pagbank" | "pagarme" | "mercadopago";
 export type PaymentState = "PAID" | "PENDING" | "FAILED" | "REVIEW";
@@ -205,6 +207,8 @@ export async function applyVerifiedPayment(payment: VerifiedPayment) {
       ...(payment.state === "PAID" ? { paidAt: allPaid ? new Date() : r.paidAt } : {}),
       ...(review ? { status: ["CONFIRMED", "CANCELLED", "CANCELED", "CHECKED_IN", "CHECKED_OUT"].includes(r.status) ? r.status : "PAYMENT_REVIEW" } : allPaid && r.status === "PENDING" ? { status: "CONFIRMED" } : {}),
     } });
+    // Pagamento integral do hospede torna a comissao do colaborador devida.
+    await syncCommissionLedger(tx, r.id);
     await tx.setting.upsert({ where: { key: receiptKey }, create: { key: receiptKey, value: JSON.stringify({ reservationId: r.id, state: payment.state }) }, update: { value: JSON.stringify({ reservationId: r.id, state: payment.state }) } });
     if (attempt) await tx.setting.update({ where: { key: attemptKey(r.id, seq) }, data: { value: JSON.stringify({ ...attempt, state: review ? "REVIEW" : "PAID" }) } });
     if (review && (!processed || JSON.parse(processed.value).state !== "REVIEW")) await tx.notification.upsert({ where: { id: `review_${digest(receiptKey).slice(0, 40)}` }, create: { id: `review_${digest(receiptKey).slice(0, 40)}`, type: "PAYMENT_REVIEW", title: "Pagamento requer conferência", message: `Reserva ${r.code}: pagamento recebido fora das condições de confirmação automática.`, data: JSON.stringify({ reservationId: r.id }) }, update: {} });
@@ -234,8 +238,7 @@ export async function confirmManualPayment(input: { id?: string; code?: string; 
     const item = input.seq ? plan?.items?.find((i: { seq: number }) => i.seq === input.seq) : null;
     if (input.seq && !item) throw new PaymentError("Parcela não encontrada.", 404);
     if (item?.paid && !resolving) return r;
-    const paid = await tx.financialTransaction.aggregate({ where: { reservationId: r.id, type: "INCOME", isPaid: true, category: { in: ["RESERVATION_INCOME", "INSTALLMENT", "PAYMENT_REVIEW"] } }, _sum: { amount: true } });
-    const balance = cents(r.totalAmount) - cents(paid._sum.amount ?? 0);
+    const balance = cents(r.totalAmount) - cents(await guestPaidAmount(tx, r.id));
     const expected = input.seq ? cents(item.amount) : balance;
     if (balance < 0) throw new PaymentError("Há recebimentos excedentes. A conciliação financeira deve ser feita pela administração.");
     if (expected > balance) throw new PaymentError("A parcela excede o saldo. Concilie os recebimentos divergentes antes de confirmar.");
@@ -251,6 +254,9 @@ export async function confirmManualPayment(input: { id?: string; code?: string; 
     const allPaid = !item || plan.items.every((part: { paid: boolean }) => part.paid);
     if (allPaid) await tx.financialTransaction.deleteMany({ where: { reservationId: r.id, category: "RESERVATION_INCOME", isPaid: false } });
     else await tx.financialTransaction.updateMany({ where: { reservationId: r.id, category: "RESERVATION_INCOME", isPaid: false }, data: { amount: (balance - expected) / 100 } });
-    return tx.reservation.update({ where: { id: r.id }, data: { paymentStatus: allPaid ? "PAID" : "PARTIAL", paymentMethod: input.method, paidAt: allPaid ? new Date() : r.paidAt, ...(plan ? { installmentData: JSON.stringify(plan) } : {}), ...(allPaid ? { status: "CONFIRMED" } : {}) } });
+    const updated = await tx.reservation.update({ where: { id: r.id }, data: { paymentStatus: allPaid ? "PAID" : "PARTIAL", paymentMethod: input.method, paidAt: allPaid ? new Date() : r.paidAt, ...(plan ? { installmentData: JSON.stringify(plan) } : {}), ...(allPaid ? { status: "CONFIRMED" } : {}) } });
+    // Pagamento integral do hospede torna a comissao do colaborador devida.
+    await syncCommissionLedger(tx, updated.id, input.userId);
+    return updated;
   });
 }

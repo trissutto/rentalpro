@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { getAuthUser } from "@/lib/auth";
 import { createGuestAccess } from "@/lib/guest-access";
 import { calculateReservationQuote, parseReservationStay, PricingError, roundMoney } from "@/lib/pricing";
+import { AGENT_COMMISSION, calculateCollaboratorCommission, CommissionError, parseCommissionRate, syncCommissionLedger } from "@/lib/commission";
 import { assertReservationAvailability, isReservationHoldExpired, lockReservationProperty, reservationMutationError } from "@/lib/reservation-availability";
 
 const detailInclude = {
@@ -40,6 +41,27 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
               (key === "guestName" && !body[key].trim())) throw new PricingError("Dados cadastrais inválidos.", 400);
           data[key] = body[key].trim();
         }
+      }
+      // Troca de colaborador ou de taxa so e permitida enquanto a comissao nao saiu do caixa.
+      const commissionSettled = current.transactions.some(entry => entry.category === AGENT_COMMISSION && entry.isPaid);
+      if ((body.collaboratorId !== undefined || body.collaboratorRate !== undefined) && commissionSettled) {
+        throw new PricingError("A comissao desta reserva ja foi paga. Estorne o lancamento no financeiro antes de trocar colaborador ou taxa.", 409);
+      }
+      let collaboratorId = current.collaboratorId;
+      let collaboratorRate = current.collaboratorRate;
+      if (body.collaboratorId !== undefined) {
+        if (body.collaboratorId == null || body.collaboratorId === "") { collaboratorId = null; collaboratorRate = 0; }
+        else {
+          if (typeof body.collaboratorId !== "string" || body.collaboratorId.length > 60) throw new PricingError("Colaborador invalido.", 400);
+          const collaborator = await tx.user.findFirst({ where: { id: body.collaboratorId, active: true }, select: { id: true, commissionRate: true } });
+          if (!collaborator) throw new PricingError("Colaborador nao encontrado ou inativo.", 422);
+          collaboratorId = collaborator.id;
+          collaboratorRate = parseCommissionRate(collaborator.commissionRate);
+        }
+      }
+      if (body.collaboratorRate !== undefined) {
+        if (!collaboratorId) throw new PricingError("Informe o colaborador antes da taxa de comissao.", 400);
+        collaboratorRate = parseCommissionRate(body.collaboratorRate);
       }
       const stay = parseReservationStay(body.checkIn ?? current.checkIn, body.checkOut ?? current.checkOut);
       const guestCount = body.guestCount === undefined ? current.guestCount : Number(body.guestCount);
@@ -82,6 +104,13 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
           dueDate: new Date(stay.checkOut.getTime() + 72 * 3600000), createdById: user.id,
         } });
       }
+      // Comissao sempre derivada dos valores finais: total - limpeza, pela taxa congelada.
+      const finalTotal = typeof data.totalAmount === "number" ? data.totalAmount : current.totalAmount;
+      const finalCleaning = typeof data.cleaningFee === "number" ? data.cleaningFee : current.cleaningFee;
+      const nextCommission = collaboratorId ? calculateCollaboratorCommission(finalTotal, finalCleaning, collaboratorRate) : 0;
+      if (collaboratorId !== current.collaboratorId || collaboratorRate !== current.collaboratorRate || nextCommission !== current.collaboratorCommission) {
+        Object.assign(data, { collaboratorId, collaboratorRate, collaboratorCommission: nextCommission });
+      }
       if (body.status !== undefined) data.status = targetStatus;
       if (datesChanged && current.cleaning) await tx.cleaning.update({ where: { id: current.cleaning.id }, data: {
         scheduledDate: stay.checkOut, checkoutTime: stay.checkOut, deadline: new Date(stay.checkOut.getTime() + 4 * 3600000),
@@ -92,12 +121,14 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
       } else if (body.status === "CHECKED_OUT" && current.cleaning) {
         await tx.cleaning.update({ where: { id: current.cleaning.id }, data: { status: "PENDING" } });
       }
-      return tx.reservation.update({ where: { id: params.id }, data, include: detailInclude });
+      const saved = await tx.reservation.update({ where: { id: params.id }, data, include: detailInclude });
+      await syncCommissionLedger(tx, saved.id, user.id);
+      return tx.reservation.findUniqueOrThrow({ where: { id: saved.id }, include: detailInclude });
     }, { maxWait: 5000, timeout: 15000 });
     return NextResponse.json({ reservation: { ...reservation, guestAccess: createGuestAccess(reservation) } }, { headers: responseHeaders });
   } catch (error) {
     if (error instanceof PricingError && "quote" in error) return NextResponse.json({ error: error.message, code: "PRICE_CHANGED", quote: error.quote }, { status: 409 });
-    const result = error instanceof PricingError ? { error: error.message, status: error.status }
+    const result = error instanceof PricingError || error instanceof CommissionError ? { error: error.message, status: error.status }
       : error instanceof SyntaxError ? { error: "JSON inválido", status: 400 } : reservationMutationError(error);
     return NextResponse.json({ error: result.error }, { status: result.status });
   }
