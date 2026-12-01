@@ -1,4 +1,5 @@
 import { PrismaClient } from "@prisma/client";
+import { recuperarAdmin } from "./admin-recovery";
 
 const globalForPrisma = globalThis as unknown as {
   prisma: PrismaClient;
@@ -116,4 +117,7 @@ async function runMigrations() {
 }
 
 // Fire and forget — runs once on first import
-runMigrations().catch(console.error);
+runMigrations()
+  // A recuperacao de acesso roda depois das colunas estarem no lugar.
+  .then(() => recuperarAdmin(prisma))
+  .catch(console.error);
