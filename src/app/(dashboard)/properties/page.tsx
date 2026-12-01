@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Plus, Home, MapPin, Users, Bed, Bath, DollarSign,
@@ -278,6 +278,36 @@ export default function PropertiesPage() {
     }
   }
 
+  // Imóvel que saiu da carteira: arquivado primeiro, excluído só se não tiver histórico.
+  async function removeProperty(prop: Property) {
+    const confirmed = window.confirm(
+      `Excluir definitivamente "${prop.name}"?\n\n` +
+      "Esta ação não pode ser desfeita. Imóvel com reserva, limpeza ou lançamento " +
+      "financeiro no histórico não é excluído — fica apenas arquivado."
+    );
+    if (!confirmed) return;
+    try {
+      const res = await apiRequest("/api/properties/" + prop.id + "?purge=1", { method: "DELETE" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        if (data?.archived) setProperties((prev) => prev.map((p) => p.id === prop.id ? { ...p, active: false } : p));
+        toast.error(data?.error ?? "Não foi possível excluir o imóvel", { duration: 7000 });
+        return;
+      }
+      setProperties((prev) => prev.filter((p) => p.id !== prop.id));
+      toast.success("Imóvel excluído");
+    } catch {
+      toast.error("Erro ao excluir o imóvel");
+    }
+  }
+
+  // Inativo desce para o fim da lista: o dia a dia é com imóvel ativo.
+  const ordered = useMemo(
+    () => [...properties].sort((a, b) => Number(b.active) - Number(a.active) || a.name.localeCompare(b.name, "pt-BR")),
+    [properties],
+  );
+  const activeCount = properties.filter((p) => p.active).length;
+
   if (loading) {
     return (
       <div className="grid grid-cols-1 gap-4 pt-4 max-w-2xl mx-auto">
@@ -292,7 +322,10 @@ export default function PropertiesPage() {
       <div className="flex items-center justify-between mb-5 pt-1">
         <div>
           <h1 className="text-2xl font-bold text-slate-900">Imóveis</h1>
-          <p className="text-sm text-slate-400">{properties.length} imóvel(eis) cadastrado(s)</p>
+          <p className="text-sm text-slate-400">
+            {activeCount} ativo(s)
+            {properties.length - activeCount > 0 && <> · {properties.length - activeCount} arquivado(s)</>}
+          </p>
         </div>
         {canEdit && (
           <button onClick={() => { setEditingProperty(null); setShowModal(true); }} className="btn-primary py-2 px-4 text-sm">
@@ -303,14 +336,22 @@ export default function PropertiesPage() {
 
       {/* Grid */}
       <div className="space-y-4">
-        {properties.map((prop, i) => (
+        {ordered.map((prop, i) => (
           <motion.div
             key={prop.id}
             initial={{ opacity: 0, y: 20 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ delay: i * 0.05 }}
-            className={cn("card", !prop.active && "opacity-60")}
+            className={cn("card relative overflow-hidden", !prop.active && "opacity-70 grayscale-[0.6]")}
           >
+            {/* Marca d'água do imóvel arquivado */}
+            {!prop.active && (
+              <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center">
+                <span className="-rotate-[16deg] select-none whitespace-nowrap text-[2.75rem] font-black uppercase leading-none tracking-[0.25em] text-slate-900/[0.07]">
+                  Arquivado
+                </span>
+              </div>
+            )}
             {/* Foto de capa */}
             {prop.coverPhoto ? (
               <div className="relative -mx-5 -mt-5 mb-4 h-40 overflow-hidden rounded-t-2xl">
@@ -427,6 +468,14 @@ export default function PropertiesPage() {
                     {prop.active ? "Desativar" : "Ativar"}
                   </button>
                 </div>
+                {!prop.active && user?.role === "ADMIN" && (
+                  <button
+                    onClick={() => removeProperty(prop)}
+                    className="w-full py-2 rounded-xl text-xs font-medium bg-red-50 text-red-600 hover:bg-red-100 flex items-center justify-center gap-1.5"
+                  >
+                    <Trash2 size={12} /> Excluir definitivamente
+                  </button>
+                )}
                 <Link
                   href={`/properties/${prop.id}/pricing`}
                   className="w-full py-2 rounded-xl text-xs font-medium bg-purple-50 text-purple-700 hover:bg-purple-100 flex items-center justify-center gap-1.5"

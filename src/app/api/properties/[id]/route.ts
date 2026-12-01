@@ -141,11 +141,55 @@ export async function PUT(req: NextRequest, { params }: { params: { id: string }
   }
 }
 
+/**
+ * DELETE sem parametro arquiva o imovel (desativa) — e o caminho seguro e
+ * reversivel, usado pelo botao "Desativar".
+ *
+ * DELETE ?purge=1 remove de vez, para o imovel que saiu da carteira. So e
+ * permitido quando nao ha historico a preservar: reserva, limpeza ou
+ * lancamento financeiro ligado ao imovel. Com historico, o imovel continua
+ * arquivado — apagar levaria junto a memoria do dinheiro que passou por ele.
+ */
 export async function DELETE(req: NextRequest, { params }: { params: { id: string } }) {
   const user = await getAuthUser(req);
   if (!user || user.role !== "ADMIN") {
     return NextResponse.json({ error: "Sem permissão" }, { status: 403 });
   }
-  await prisma.property.update({ where: { id: params.id }, data: { active: false } });
-  return NextResponse.json({ success: true });
+  const property = await prisma.property.findUnique({ where: { id: params.id }, select: { id: true, name: true } });
+  if (!property) return NextResponse.json({ error: "Imóvel não encontrado" }, { status: 404 });
+
+  if (new URL(req.url).searchParams.get("purge") !== "1") {
+    await prisma.property.update({ where: { id: property.id }, data: { active: false } });
+    return NextResponse.json({ success: true, archived: true });
+  }
+
+  const [reservations, cleanings, transactions] = await Promise.all([
+    prisma.reservation.count({ where: { propertyId: property.id } }),
+    prisma.cleaning.count({ where: { propertyId: property.id } }),
+    prisma.financialTransaction.count({ where: { propertyId: property.id } }),
+  ]);
+  if (reservations || cleanings || transactions) {
+    const history = [
+      reservations ? reservations + " reserva(s)" : null,
+      cleanings ? cleanings + " limpeza(s)" : null,
+      transactions ? transactions + " lançamento(s) financeiro(s)" : null,
+    ].filter(Boolean).join(", ");
+    await prisma.property.update({ where: { id: property.id }, data: { active: false } });
+    return NextResponse.json({
+      error: "Este imóvel tem histórico (" + history + ") e não pode ser excluído. Ele foi arquivado e sai da lista ativa.",
+      archived: true, history: { reservations, cleanings, transactions },
+    }, { status: 409 });
+  }
+
+  // Sem historico: remove o imovel e os cadastros que so existem por causa dele.
+  // As fotos enviadas permanecem em disco de proposito, para nao apagar arquivo
+  // que possa estar sendo usado em outro lugar.
+  await prisma.$transaction(async tx => {
+    await tx.propertyItem.deleteMany({ where: { propertyId: property.id } });
+    await tx.room.deleteMany({ where: { propertyId: property.id } });
+    await tx.dateBlock.deleteMany({ where: { propertyId: property.id } });
+    await tx.pricingRule.deleteMany({ where: { propertyId: property.id } });
+    await tx.property.delete({ where: { id: property.id } });
+  });
+  return NextResponse.json({ success: true, purged: true });
 }
