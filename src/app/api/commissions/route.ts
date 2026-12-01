@@ -27,12 +27,16 @@ export async function GET(req: NextRequest) {
     const unassigned = query.get("unassigned") === "1";
     const statusFilter = query.get("status");
     if (statusFilter && !STATUSES.includes(statusFilter as CommissionStatus)) throw new PricingError("Situação de comissão inválida.", 400);
-    // Um colaborador enxerga só o que é dele, mesmo passando outro id na URL.
+    // Um colaborador enxerga só o que é dele, por qualquer caminho: nem outro
+    // id na URL nem a fila de reservas sem colaborador tiram esse recorte.
     const requested = query.get("collaboratorId");
     const scoped = user.role === "TEAM" ? user.id : requested && requested !== "all" ? requested : null;
+    if (user.role === "TEAM" && unassigned) {
+      return NextResponse.json({ error: "A fila de reservas sem colaborador é do administrador." }, { status: 403, headers });
+    }
 
     const where = {
-      ...(unassigned ? { collaboratorId: null } : scoped ? { collaboratorId: scoped } : { collaboratorId: { not: null } }),
+      ...(scoped ? { collaboratorId: scoped } : unassigned ? { collaboratorId: null } : { collaboratorId: { not: null } }),
       ...(query.get("propertyId") ? { propertyId: query.get("propertyId")! } : {}),
       ...(query.get("from") || query.get("to") ? { checkIn: {
         ...(query.get("from") ? { gte: parseReservationDate(query.get("from")) } : {}),

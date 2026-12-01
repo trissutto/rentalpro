@@ -42,6 +42,10 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
           data[key] = body[key].trim();
         }
       }
+      // Beneficiario e taxa da comissao sao decisao do administrador.
+      if ((body.collaboratorId !== undefined || body.collaboratorRate !== undefined) && user.role !== "ADMIN") {
+        throw new PricingError("Somente administrador define o colaborador e a taxa de comissao.", 403);
+      }
       // Troca de colaborador ou de taxa so e permitida enquanto a comissao nao saiu do caixa.
       const commissionSettled = current.transactions.some(entry => entry.category === AGENT_COMMISSION && entry.isPaid);
       if ((body.collaboratorId !== undefined || body.collaboratorRate !== undefined) && commissionSettled) {

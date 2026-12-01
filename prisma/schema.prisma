@@ -229,6 +229,9 @@ model FinancialTransaction {
   // Vale para o recebimento do hospede e para o repasse da comissao.
   receiptUrl    String?
   receiptAt     DateTime?
+  // Quem arquivou o comprovante. Escalar simples, sem relacao: serve para
+  // auditar o arquivo de evidencias, nao para navegar a partir do usuario.
+  receiptById   String?
   createdById   String?
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt

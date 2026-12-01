@@ -582,6 +582,8 @@ function NewReservationModal({ properties, team, onClose, onCreated }: {
             <input type="tel" className="input-base" placeholder="(11) 99999-9999" value={form.guestPhone} onChange={(e) => updateForm("guestPhone", e.target.value)} />
           </div>
 
+          {/* Lista so chega para administrador: e quem define colaborador e taxa. */}
+          {team.length > 0 && (
           <div>
             <label className="block text-sm font-medium text-slate-700 mb-1.5">Quem alugou (colaborador)</label>
             <select className="input-base" value={form.collaboratorId} onChange={(e) => updateForm("collaboratorId", e.target.value)}>
@@ -596,6 +598,7 @@ function NewReservationModal({ properties, team, onClose, onCreated }: {
               A comissão é calculada sobre o total menos a limpeza e fica a pagar quando o hóspede quitar a reserva.
             </p>
           </div>
+          )}
 
           {/* Guest count selector */}
           {(() => {

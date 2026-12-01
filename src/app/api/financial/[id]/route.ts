@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { getAuthUser } from "@/lib/auth";
 import { roundMoney } from "@/lib/pricing";
 import { AGENT_COMMISSION } from "@/lib/commission";
+import { GUEST_INCOME_CATEGORIES } from "@/lib/reservation-finance";
 
 /**
  * Atualização de um lançamento financeiro.
@@ -16,7 +17,7 @@ const DERIVED = ["RESERVATION_INCOME", "INSTALLMENT", "PAYMENT_REVIEW", "OWNER_R
 
 export async function PATCH(req: NextRequest, { params }: { params: { id: string } }) {
   const user = await getAuthUser(req);
-  if (!user || user.role === "OWNER") return NextResponse.json({ error: "Sem permissão" }, { status: 403 });
+  if (!user || user.role !== "ADMIN") return NextResponse.json({ error: "Sem permissão" }, { status: 403 });
 
   try {
     const body = await req.json();
@@ -24,6 +25,16 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     if (!current) return NextResponse.json({ error: "Lançamento não encontrado" }, { status: 404 });
     if (current.category === AGENT_COMMISSION) {
       return NextResponse.json({ error: "A comissão do colaborador é baixada no painel de comissões." }, { status: 409 });
+    }
+
+    // Recebimento do hóspede tem caminho próprio (PIX conferido ou gateway),
+    // que atualiza a reserva junto. Baixar a receita solta aqui deixaria o
+    // pagamento da reserva e o caixa contando coisas diferentes.
+    const guestIncome = (GUEST_INCOME_CATEGORIES as readonly string[]).includes(current.category);
+    if (guestIncome && (body.isPaid !== undefined || body.paidAt !== undefined)) {
+      return NextResponse.json({
+        error: "Confirme o recebimento do hóspede pela tela de pagamentos, para a reserva ser atualizada junto.",
+      }, { status: 409 });
     }
 
     const data: Record<string, unknown> = {};

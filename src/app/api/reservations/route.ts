@@ -95,6 +95,12 @@ export async function POST(req: NextRequest) {
     const { propertyId, guestName, guestEmail, guestPhone, guestCount = 1, source = "DIRECT", notes } = body;
     // Colaborador que fechou a locacao: opcional na criacao, pode ser atribuido depois.
     const collaboratorId = body.collaboratorId == null || body.collaboratorId === "" ? null : body.collaboratorId;
+    // Quem define o beneficiario e a taxa da comissao e o administrador. Sem
+    // isso, qualquer conta da equipe se lancaria como colaborador da reserva,
+    // com a taxa que quisesse, e criaria uma comissao a pagar para si mesma.
+    if ((collaboratorId !== null || (body.collaboratorRate !== undefined && body.collaboratorRate !== "")) && user.role !== "ADMIN") {
+      throw new PricingError("Somente administrador define o colaborador e a taxa de comissao.", 403);
+    }
     if (collaboratorId !== null && (typeof collaboratorId !== "string" || collaboratorId.length > 60)) throw new PricingError("Colaborador invalido.", 400);
     if (body.collaboratorRate !== undefined && collaboratorId === null) throw new PricingError("Informe o colaborador antes da taxa de comissao.", 400);
     // Taxa negociada na reserva: validada antes da transacao para falhar cedo.

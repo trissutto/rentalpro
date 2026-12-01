@@ -366,3 +366,56 @@ test("comprovante de comissão só é baixado pelo administrador e pelo benefici
   h.as({ id: "owner", role: "OWNER", name: "Synthetic Owner", email: "owner@example.test" });
   assert.equal((await get()).status, 403, "proprietário não acessa comprovante interno");
 });
+
+test("somente administrador define o colaborador e a taxa", async t => {
+  const h = await harness(t);
+  h.as({ id: "seller", role: "TEAM", name: "Synthetic Seller", email: "seller@example.test" });
+
+  // Lançar a si mesmo como colaborador criaria comissão a pagar para si.
+  const autoLancamento = await h.create({ collaboratorId: "seller" });
+  assert.equal(autoLancamento.response.status, 403);
+  assert.match(autoLancamento.body.error, /administrador/);
+
+  // Taxa arbitrária pelo corpo da requisição também não passa.
+  const taxaInventada = await h.create({ collaboratorId: "seller", collaboratorRate: 100 });
+  assert.equal(taxaInventada.response.status, 403);
+
+  // Reserva sem colaborador continua sendo trabalho normal da equipe.
+  const comum = await h.create();
+  assert.equal(comum.response.status, 201);
+  assert.equal(comum.body.reservation.collaboratorId, null);
+
+  const alteracao = await h.patch(comum.body.reservation.id, { collaboratorId: "seller" });
+  assert.equal(alteracao.response.status, 403);
+  const soTaxa = await h.patch(comum.body.reservation.id, { collaboratorRate: 50 });
+  assert.equal(soTaxa.response.status, 403);
+  assert.equal((await h.prisma.reservation.findUniqueOrThrow({ where: { id: comum.body.reservation.id } })).collaboratorId, null);
+});
+
+test("a fila de reservas sem colaborador é só do administrador", async t => {
+  const h = await harness(t);
+  await h.create();
+  h.as({ id: "seller", role: "TEAM", name: "Synthetic Seller", email: "seller@example.test" });
+  const fila = await h.panel("?unassigned=1");
+  assert.equal(fila.response.status, 403);
+});
+
+test("receita do hóspede não é baixada pelo financeiro genérico", async t => {
+  const h = await harness(t);
+  const { body: { reservation } } = await h.create({ collaboratorId: "seller" });
+  const receita = await h.prisma.financialTransaction.findFirstOrThrow({
+    where: { reservationId: reservation.id, category: "RESERVATION_INCOME" },
+  });
+  const atalho = await h.patchLedger(receita.id, { isPaid: true });
+  assert.equal(atalho.response.status, 409);
+  assert.match(atalho.body.error, /tela de pagamentos/);
+  assert.equal((await h.prisma.financialTransaction.findUniqueOrThrow({ where: { id: receita.id } })).isPaid, false);
+  assert.equal((await h.prisma.reservation.findUniqueOrThrow({ where: { id: reservation.id } })).paymentStatus, "PENDING");
+
+  // O repasse ao proprietário continua sendo baixado por ali, como antes.
+  const repasse = await h.prisma.financialTransaction.findFirstOrThrow({
+    where: { reservationId: reservation.id, category: "OWNER_REPASSE" },
+  });
+  assert.equal((await h.patchLedger(repasse.id, { isPaid: true })).response.status, 200);
+  assert.equal((await h.prisma.financialTransaction.findUniqueOrThrow({ where: { id: repasse.id } })).isPaid, true);
+});

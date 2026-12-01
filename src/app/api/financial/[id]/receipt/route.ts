@@ -31,6 +31,11 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
     if (transaction.category === AGENT_COMMISSION && user.role !== "ADMIN") {
       return NextResponse.json({ error: "Somente administrador anexa comprovante de comissão." }, { status: 403, headers });
     }
+    // Anexar o que falta é trabalho de equipe; substituir evidência já
+    // arquivada é decisão de administrador.
+    if (transaction.receiptUrl && user.role !== "ADMIN") {
+      return NextResponse.json({ error: "Este lançamento já tem comprovante. Peça a um administrador para substituir." }, { status: 409, headers });
+    }
 
     const form = await req.formData();
     const file = form.get("file");
@@ -52,7 +57,7 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
     await writeFile(destination, Buffer.from(await file.arrayBuffer()), { flag: "wx", mode: 0o600 });
 
     const receiptUrl = ledgerReceiptUrl(transaction.id, filename);
-    await prisma.financialTransaction.update({ where: { id: transaction.id }, data: { receiptUrl, receiptAt: new Date() } });
+    await prisma.financialTransaction.update({ where: { id: transaction.id }, data: { receiptUrl, receiptAt: new Date(), receiptById: user.id } });
     // Substituição mantém o arquivo anterior em disco de propósito: o histórico
     // do que já foi arquivado não é apagado por uma troca de comprovante.
     return NextResponse.json({ ok: true, receiptUrl, replaced: !!transaction.receiptUrl }, { headers });

@@ -155,7 +155,7 @@ export async function DELETE(req: NextRequest, { params }: { params: { id: strin
   if (!user || user.role !== "ADMIN") {
     return NextResponse.json({ error: "Sem permissão" }, { status: 403 });
   }
-  const property = await prisma.property.findUnique({ where: { id: params.id }, select: { id: true, name: true } });
+  const property = await prisma.property.findUnique({ where: { id: params.id }, select: { id: true, name: true, active: true } });
   if (!property) return NextResponse.json({ error: "Imóvel não encontrado" }, { status: 404 });
 
   if (new URL(req.url).searchParams.get("purge") !== "1") {
@@ -163,33 +163,46 @@ export async function DELETE(req: NextRequest, { params }: { params: { id: strin
     return NextResponse.json({ success: true, archived: true });
   }
 
-  const [reservations, cleanings, transactions] = await Promise.all([
-    prisma.reservation.count({ where: { propertyId: property.id } }),
-    prisma.cleaning.count({ where: { propertyId: property.id } }),
-    prisma.financialTransaction.count({ where: { propertyId: property.id } }),
-  ]);
-  if (reservations || cleanings || transactions) {
-    const history = [
-      reservations ? reservations + " reserva(s)" : null,
-      cleanings ? cleanings + " limpeza(s)" : null,
-      transactions ? transactions + " lançamento(s) financeiro(s)" : null,
-    ].filter(Boolean).join(", ");
-    await prisma.property.update({ where: { id: property.id }, data: { active: false } });
+  // Imóvel ativo ainda recebe reserva. Arquivar primeiro fecha a janela entre
+  // conferir o histórico e apagar — e é o mesmo caminho de dois passos do painel.
+  if (property.active) {
     return NextResponse.json({
-      error: "Este imóvel tem histórico (" + history + ") e não pode ser excluído. Ele foi arquivado e sai da lista ativa.",
-      archived: true, history: { reservations, cleanings, transactions },
+      error: "Desative o imóvel antes de excluir definitivamente.",
     }, { status: 409 });
   }
 
-  // Sem historico: remove o imovel e os cadastros que so existem por causa dele.
-  // As fotos enviadas permanecem em disco de proposito, para nao apagar arquivo
-  // que possa estar sendo usado em outro lugar.
-  await prisma.$transaction(async tx => {
+  // Conferência e exclusão na MESMA transação: a escrita de abertura toma o
+  // lock de escritor do SQLite, então uma reserva criada em paralelo espera e
+  // depois falha contra o imóvel já removido, em vez de ficar órfã.
+  const history = await prisma.$transaction(async tx => {
+    await tx.$executeRawUnsafe("UPDATE properties SET active = 0 WHERE id = ?", property.id);
+    const [reservations, cleanings, transactions] = await Promise.all([
+      tx.reservation.count({ where: { propertyId: property.id } }),
+      tx.cleaning.count({ where: { propertyId: property.id } }),
+      tx.financialTransaction.count({ where: { propertyId: property.id } }),
+    ]);
+    if (reservations || cleanings || transactions) return { reservations, cleanings, transactions };
+    // Sem histórico: remove o imóvel e os cadastros que só existem por causa
+    // dele. As fotos enviadas permanecem em disco de propósito, para não apagar
+    // arquivo que possa estar sendo usado em outro lugar.
     await tx.propertyItem.deleteMany({ where: { propertyId: property.id } });
     await tx.room.deleteMany({ where: { propertyId: property.id } });
     await tx.dateBlock.deleteMany({ where: { propertyId: property.id } });
     await tx.pricingRule.deleteMany({ where: { propertyId: property.id } });
     await tx.property.delete({ where: { id: property.id } });
-  });
+    return null;
+  }, { maxWait: 5000, timeout: 15000 });
+
+  if (history) {
+    const resumo = [
+      history.reservations ? history.reservations + " reserva(s)" : null,
+      history.cleanings ? history.cleanings + " limpeza(s)" : null,
+      history.transactions ? history.transactions + " lançamento(s) financeiro(s)" : null,
+    ].filter(Boolean).join(", ");
+    return NextResponse.json({
+      error: "Este imóvel tem histórico (" + resumo + ") e não pode ser excluído. Ele continua arquivado, fora da lista ativa.",
+      archived: true, history,
+    }, { status: 409 });
+  }
   return NextResponse.json({ success: true, purged: true });
 }
