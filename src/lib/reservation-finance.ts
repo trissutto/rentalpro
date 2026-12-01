@@ -8,7 +8,15 @@
 import type { Prisma } from "@prisma/client";
 
 /** Recebimentos do hóspede que contam como pagamento da reserva. */
-export const GUEST_INCOME_CATEGORIES = ["RESERVATION_INCOME", "INSTALLMENT", "PAYMENT_REVIEW"] as const;
+export const GUEST_INCOME_CATEGORIES = [
+  "RESERVATION_INCOME",
+  "INSTALLMENT",
+  // Recebimento avulso, fora de plano de parcelamento: meio sinal, um reforco
+  // de valor combinado por telefone. Antes nao havia onde lancar e a baixa
+  // parcial ficava fora do sistema.
+  "PARTIAL_PAYMENT",
+  "PAYMENT_REVIEW",
+] as const;
 
 export function isGuestIncome(entry: { type: string; category: string; isPaid: boolean }): boolean {
   return entry.type === "INCOME" && entry.isPaid && (GUEST_INCOME_CATEGORIES as readonly string[]).includes(entry.category);

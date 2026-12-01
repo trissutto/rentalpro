@@ -59,6 +59,8 @@ test("owner reports pass complete SMTP config and count void success only; missi
   };
   const route = load("src/app/api/cron/owner-report/route.ts", {
     "@/lib/prisma": { prisma }, "@/lib/cron-auth": { checkCronSecret: () => null },
+    // A lista real de categorias de recebimento, para o teste nao olhar uma copia.
+    "@/lib/reservation-finance": load("src/lib/reservation-finance.ts"),
     "@/lib/email": { sendMail: async options => { messages.push(options); if (fail) throw new Error("Synthetic SMTP failure"); } },
   });
   const ok = await route.GET(request("/api/cron/owner-report?month=2026-08"));

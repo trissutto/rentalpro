@@ -13,7 +13,7 @@ import { GUEST_INCOME_CATEGORIES } from "@/lib/reservation-finance";
  * com a comissão morando nesta tabela, baixar comissão por fora das regras.
  * Agora só os campos abaixo são aceitos, e a comissão tem porta própria.
  */
-const DERIVED = ["RESERVATION_INCOME", "INSTALLMENT", "PAYMENT_REVIEW", "OWNER_REPASSE", AGENT_COMMISSION];
+const DERIVED = ["RESERVATION_INCOME", "INSTALLMENT", "PARTIAL_PAYMENT", "PAYMENT_REVIEW", "OWNER_REPASSE", AGENT_COMMISSION];
 
 export async function PATCH(req: NextRequest, { params }: { params: { id: string } }) {
   const user = await getAuthUser(req);

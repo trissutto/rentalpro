@@ -1,0 +1,1 @@
+self.addEventListener("activate",e=>{e.waitUntil(caches.keys().then(e=>Promise.all(e.filter(e=>["offlineCache","start-url"].includes(e)).map(e=>caches.delete(e)))))});

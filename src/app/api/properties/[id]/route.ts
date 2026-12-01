@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getAuthUser } from "@/lib/auth";
+import { lerModeloChecklist } from "@/lib/cleaning-cost";
 
 export async function GET(req: NextRequest, { params }: { params: { id: string } }) {
   const user = await getAuthUser(req);
@@ -94,6 +95,8 @@ export async function PUT(req: NextRequest, { params }: { params: { id: string }
         ...(body.capacity    !== undefined && { capacity: Number(body.capacity) }),
         ...(body.basePrice   !== undefined && { basePrice: parseMoney(body.basePrice as string) }),
         ...(body.cleaningFee    !== undefined && { cleaningFee: parseMoney(body.cleaningFee as string) }),
+        ...(body.cleaningCost   !== undefined && { cleaningCost: parseMoney(body.cleaningCost as string) }),
+        ...(body.cleaningChecklist !== undefined && { cleaningChecklist: JSON.stringify(lerModeloChecklist(body.cleaningChecklist)) }),
         ...(body.commissionRate !== undefined && { commissionRate: Number(body.commissionRate) }),
         ...(body.checkInTime    !== undefined && { checkInTime: String(body.checkInTime) }),
         ...(body.checkOutTime   !== undefined && { checkOutTime: String(body.checkOutTime) }),

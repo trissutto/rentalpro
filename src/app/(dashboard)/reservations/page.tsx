@@ -5,7 +5,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import {
   Plus, Search, Filter, X, Calendar, User, DollarSign,
   MapPin, Moon, Phone, Mail, FileText, ChevronDown, Loader2,
-  UserCheck, BadgeDollarSign, Wallet,
+  UserCheck, BadgeDollarSign, Wallet, HandCoins, Send, CheckCircle2, AlertCircle,
 } from "lucide-react";
 import Link from "next/link";
 import { apiRequest } from "@/hooks/useAuth";
@@ -485,6 +485,14 @@ export default function ReservationsPage() {
                   </div>
                 )}
 
+                {/* Receber sem sair da tela */}
+                {canEdit && (
+                  <BaixaPagamento
+                    reserva={selectedRes}
+                    onFeito={() => { loadData(); setSelectedRes(null); }}
+                  />
+                )}
+
                 {/* Notes */}
                 {selectedRes.notes && (
                   <div className="p-3 bg-amber-50 rounded-xl">
@@ -527,6 +535,168 @@ export default function ReservationsPage() {
           />
         )}
       </AnimatePresence>
+    </div>
+  );
+}
+
+const METODOS = ["PIX", "Dinheiro", "Transferência", "Cartão (maquininha)", "Depósito", "Outro"];
+
+/**
+ * Receber pagamento sem sair da lista de reservas.
+ *
+ * Antes era preciso ir até a tela de Parcelamentos a cada recebimento, o que
+ * na prática fazia a baixa ficar para depois — e "para depois" é o que torna o
+ * saldo da reserva diferente do que entrou de verdade.
+ *
+ * São três caminhos, e eles não se misturam de propósito:
+ *
+ * · parcela do plano — vai pela porta das parcelas, que atualiza o plano;
+ * · saldo inteiro — quita o que falta;
+ * · valor parcial — recebimento avulso, só sem plano de parcelamento, e com o
+ *   valor digitado à mão. Precisa ser escolhido de propósito: valor errado numa
+ *   baixa normal continua sendo recusado, em vez de virar meia baixa calada.
+ */
+function BaixaPagamento({ reserva, onFeito }: { reserva: Reservation; onFeito: () => void }) {
+  const [metodo, setMetodo] = useState(METODOS[0]);
+  const [modo, setModo] = useState<"saldo" | "parcial">("saldo");
+  const [valor, setValor] = useState("");
+  const [observacao, setObservacao] = useState("");
+  const [salvando, setSalvando] = useState("");
+
+  const financeiro = reserva.finance;
+  const saldo = financeiro?.guestBalance ?? 0;
+  const parcela = financeiro?.nextInstallment ?? null;
+  const quitada = reserva.paymentStatus === "PAID";
+  const emConferencia = reserva.paymentStatus === "REVIEW";
+
+  async function chamar(rotulo: string, url: string, corpo: Record<string, unknown>, sucesso: string) {
+    setSalvando(rotulo);
+    try {
+      const res = await apiRequest(url, { method: "POST", body: JSON.stringify(corpo) });
+      const dados = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(dados.error || "Não foi possível concluir.");
+      toast.success(dados.simulado ? "Mensagem montada, mas o WhatsApp não está configurado — nada foi enviado." : sucesso);
+      if (!dados.simulado || !url.includes("cobranca")) onFeito();
+    } catch (erro) {
+      toast.error(erro instanceof Error ? erro.message : "Não foi possível concluir.");
+    } finally {
+      setSalvando("");
+    }
+  }
+
+  if (quitada) {
+    return (
+      <div className="p-3 rounded-2xl bg-emerald-50 flex items-center gap-2">
+        <CheckCircle2 size={16} className="text-emerald-600 flex-shrink-0" />
+        <p className="text-sm font-medium text-emerald-700">Reserva quitada.</p>
+      </div>
+    );
+  }
+
+  if (emConferencia) {
+    return (
+      <div className="p-3 rounded-2xl bg-amber-50 flex items-start gap-2">
+        <AlertCircle size={16} className="text-amber-600 flex-shrink-0 mt-0.5" />
+        <div>
+          <p className="text-sm font-medium text-amber-800">Pagamento em conferência.</p>
+          <p className="text-xs text-amber-700">
+            Entrou dinheiro fora das condições de confirmação automática. Resolva pela tela de Pagamentos antes de dar baixa.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="p-4 bg-white border border-slate-200 rounded-2xl space-y-3">
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-xs font-semibold text-slate-400 uppercase">Receber</p>
+        <p className="text-sm font-bold text-amber-600">{formatCurrency(saldo)} em aberto</p>
+      </div>
+
+      <div className="grid grid-cols-2 gap-2">
+        <select className="input-base py-2 text-sm" value={metodo} onChange={(e) => setMetodo(e.target.value)} aria-label="Forma de recebimento">
+          {METODOS.map((m) => <option key={m} value={m}>{m}</option>)}
+        </select>
+        <input
+          className="input-base py-2 text-sm"
+          placeholder="Observação (opcional)"
+          maxLength={200}
+          value={observacao}
+          onChange={(e) => setObservacao(e.target.value)}
+        />
+      </div>
+
+      {parcela && (
+        <button
+          onClick={() => chamar("parcela", "/api/admin/installments/mark-paid",
+            { code: reserva.code, seq: parcela.seq, method: metodo, notes: observacao || undefined },
+            "Parcela baixada.")}
+          disabled={!!salvando}
+          className="w-full btn-primary py-2.5 text-sm disabled:opacity-60"
+        >
+          {salvando === "parcela" ? <Loader2 size={15} className="animate-spin" /> : <HandCoins size={15} />}
+          Baixar {parcela.label} — {formatCurrency(parcela.amount)}
+          {parcela.overdue && " (vencida)"}
+        </button>
+      )}
+
+      {!parcela && (
+        <>
+          <div className="flex gap-2">
+            {([["saldo", "Saldo inteiro"], ["parcial", "Valor parcial"]] as const).map(([chave, nome]) => (
+              <button
+                key={chave}
+                onClick={() => setModo(chave)}
+                className={cn("flex-1 py-1.5 rounded-xl text-xs font-medium transition",
+                  modo === chave ? "bg-slate-900 text-white" : "bg-slate-100 text-slate-600 hover:bg-slate-200")}
+              >
+                {nome}
+              </button>
+            ))}
+          </div>
+
+          {modo === "parcial" && (
+            <input
+              className="input-base py-2 text-sm"
+              type="number"
+              min="0.01"
+              max={saldo}
+              step="0.01"
+              placeholder="Quanto o hóspede pagou agora"
+              value={valor}
+              onChange={(e) => setValor(e.target.value)}
+            />
+          )}
+
+          <button
+            onClick={() => chamar("baixa", `/api/reservations/${reserva.id}/confirm-payment`,
+              modo === "parcial"
+                ? { method: metodo, notes: observacao || undefined, amount: Number(valor), parcial: true }
+                : { method: metodo, notes: observacao || undefined },
+              modo === "parcial" ? "Recebimento parcial lançado." : "Pagamento quitado.")}
+            disabled={!!salvando || (modo === "parcial" && !(Number(valor) > 0))}
+            className="w-full btn-primary py-2.5 text-sm disabled:opacity-60"
+          >
+            {salvando === "baixa" ? <Loader2 size={15} className="animate-spin" /> : <HandCoins size={15} />}
+            {modo === "parcial"
+              ? `Lançar ${Number(valor) > 0 ? formatCurrency(Number(valor)) : "valor parcial"}`
+              : `Quitar ${formatCurrency(saldo)}`}
+          </button>
+        </>
+      )}
+
+      <button
+        onClick={() => chamar("link", "/api/cobranca",
+          { reservaId: reserva.id, ...(parcela ? { seq: parcela.seq } : {}) },
+          parcela ? "Cobrança da parcela enviada." : "Link de pagamento enviado.")}
+        disabled={!!salvando || !reserva.guestPhone}
+        className="w-full py-2 rounded-xl text-xs font-medium bg-slate-100 text-slate-600 hover:bg-slate-200 disabled:opacity-50 inline-flex items-center justify-center gap-1.5"
+        title={reserva.guestPhone ? "Manda por WhatsApp" : "A reserva não tem telefone cadastrado"}
+      >
+        {salvando === "link" ? <Loader2 size={13} className="animate-spin" /> : <Send size={13} />}
+        {parcela ? "Cobrar esta parcela no WhatsApp" : "Reenviar link de pagamento"}
+      </button>
     </div>
   );
 }

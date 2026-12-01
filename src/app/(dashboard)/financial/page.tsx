@@ -35,6 +35,7 @@ interface FinancialSummary {
 
 const CATEGORY_LABELS: Record<string, string> = {
   RESERVATION_INCOME: "Reserva",
+  PARTIAL_PAYMENT: "Pagamento parcial",
   OWNER_REPASSE: "Repasse Proprietário",
   CLEANING_COST: "Custo de Limpeza",
   MAINTENANCE: "Manutenção",

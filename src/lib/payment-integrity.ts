@@ -224,7 +224,7 @@ export async function reconcilePayment(gateway: Gateway, id: string) {
 }
 
 /** Staff attest an offline receipt; this never calls or refunds a gateway. */
-export async function confirmManualPayment(input: { id?: string; code?: string; seq?: number; amount?: number; method: string; userId: string; notes?: string; resolveReview?: boolean }) {
+export async function confirmManualPayment(input: { id?: string; code?: string; seq?: number; amount?: number; method: string; userId: string; notes?: string; resolveReview?: boolean; parcial?: boolean }) {
   return prisma.$transaction(async tx => {
     await lockPayments(tx);
     const r = await tx.reservation.findUnique({ where: input.id ? { id: input.id } : { code: input.code } });
@@ -239,19 +239,35 @@ export async function confirmManualPayment(input: { id?: string; code?: string; 
     if (input.seq && !item) throw new PaymentError("Parcela não encontrada.", 404);
     if (item?.paid && !resolving) return r;
     const balance = cents(r.totalAmount) - cents(await guestPaidAmount(tx, r.id));
-    const expected = input.seq ? cents(item.amount) : balance;
     if (balance < 0) throw new PaymentError("Há recebimentos excedentes. A conciliação financeira deve ser feita pela administração.");
-    if (expected > balance) throw new PaymentError("A parcela excede o saldo. Concilie os recebimentos divergentes antes de confirmar.");
-    if (input.amount !== undefined && (!Number.isFinite(input.amount) || cents(input.amount) !== expected)) throw new PaymentError("O valor deve corresponder ao saldo exato da reserva ou parcela.", 400);
+    // Recebimento parcial avulso. Precisa ser pedido explicitamente: um valor
+    // digitado errado numa baixa normal tem de continuar sendo recusado, e não
+    // virar meia baixa em silêncio.
+    const parcial = input.parcial === true && !input.seq;
+    if (parcial && plan) throw new PaymentError("Esta reserva tem plano de parcelamento. Baixe a parcela correspondente.");
+    const expected = input.seq ? cents(item.amount) : parcial ? cents(Number(input.amount)) : balance;
+    if (parcial && (!Number.isFinite(input.amount) || expected <= 0)) throw new PaymentError("Informe o valor recebido.", 400);
+    if (expected > balance) throw new PaymentError(parcial ? "O valor passa do saldo em aberto desta reserva." : "A parcela excede o saldo. Concilie os recebimentos divergentes antes de confirmar.", parcial ? 400 : 409);
+    if (!parcial && input.amount !== undefined && (!Number.isFinite(input.amount) || cents(input.amount) !== expected)) throw new PaymentError("O valor deve corresponder ao saldo exato da reserva ou parcela.", 400);
     if (expected > 0 && !item?.paid) {
-      const existing = !input.seq ? await tx.financialTransaction.findFirst({ where: { reservationId: r.id, category: "RESERVATION_INCOME", isPaid: false } }) : null;
-      const data = { reservationId: r.id, propertyId: r.propertyId, type: "INCOME", category: input.seq ? "INSTALLMENT" : "RESERVATION_INCOME", description: `${input.seq ? item.label : "Reserva"} ${r.code} — ${input.method}${input.notes ? ` — ${input.notes.slice(0, 500)}` : ""}`, amount: expected / 100, isPaid: true, paidAt: new Date(), createdById: input.userId };
-      if (existing) await tx.financialTransaction.update({ where: { id: existing.id }, data });
-      else await tx.financialTransaction.create({ data: { id: `manual_${digest(`${r.id}:${input.seq ?? "full"}`).slice(0, 40)}`, ...data } });
+      const descricao = `${input.seq ? item.label : parcial ? "Pagamento parcial" : "Reserva"} ${r.code} — ${input.method}${input.notes ? ` — ${input.notes.slice(0, 500)}` : ""}`;
+      if (parcial) {
+        // Nao consome a linha de saldo em aberto: cria o recebimento e deixa o
+        // saldo ser reduzido logo abaixo. Id proprio (cuid) porque podem entrar
+        // vários recebimentos parciais na mesma reserva.
+        await tx.financialTransaction.create({ data: { reservationId: r.id, propertyId: r.propertyId, type: "INCOME", category: "PARTIAL_PAYMENT", description: descricao, amount: expected / 100, isPaid: true, paidAt: new Date(), createdById: input.userId } });
+      } else {
+        const existing = !input.seq ? await tx.financialTransaction.findFirst({ where: { reservationId: r.id, category: "RESERVATION_INCOME", isPaid: false } }) : null;
+        const data = { reservationId: r.id, propertyId: r.propertyId, type: "INCOME", category: input.seq ? "INSTALLMENT" : "RESERVATION_INCOME", description: descricao, amount: expected / 100, isPaid: true, paidAt: new Date(), createdById: input.userId };
+        if (existing) await tx.financialTransaction.update({ where: { id: existing.id }, data });
+        else await tx.financialTransaction.create({ data: { id: `manual_${digest(`${r.id}:${input.seq ?? "full"}`).slice(0, 40)}`, ...data } });
+      }
     }
     if (item) { item.paid = true; item.paidAt = new Date().toISOString(); item.paymentMethod = input.method; }
     else if (plan) for (const part of plan.items) { if (!part.paid) { part.paid = true; part.paidAt = new Date().toISOString(); part.paymentMethod = input.method; } }
-    const allPaid = !item || plan.items.every((part: { paid: boolean }) => part.paid);
+    // Sem plano e sem parcela, `!item` sozinho daria "quitado" até para um
+    // recebimento de R$ 50 numa reserva de R$ 5.000.
+    const allPaid = parcial ? balance - expected <= 0 : !item || plan.items.every((part: { paid: boolean }) => part.paid);
     if (allPaid) await tx.financialTransaction.deleteMany({ where: { reservationId: r.id, category: "RESERVATION_INCOME", isPaid: false } });
     else await tx.financialTransaction.updateMany({ where: { reservationId: r.id, category: "RESERVATION_INCOME", isPaid: false }, data: { amount: (balance - expected) / 100 } });
     const updated = await tx.reservation.update({ where: { id: r.id }, data: { paymentStatus: allPaid ? "PAID" : "PARTIAL", paymentMethod: input.method, paidAt: allPaid ? new Date() : r.paidAt, ...(plan ? { installmentData: JSON.stringify(plan) } : {}), ...(allPaid ? { status: "CONFIRMED" } : {}) } });

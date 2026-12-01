@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getAuthUser } from "@/lib/auth";
+import { lerModeloChecklist } from "@/lib/cleaning-cost";
 
 export async function GET(req: NextRequest) {
   const user = await getAuthUser(req);
@@ -66,7 +67,7 @@ export async function POST(req: NextRequest) {
     const body = await req.json();
     const {
       name, address, city, state, zipCode, description,
-      capacity, bedrooms, bathrooms, basePrice, cleaningFee, commissionRate,
+      capacity, bedrooms, bathrooms, basePrice, cleaningFee, cleaningCost, cleaningChecklist, commissionRate,
       idealGuests, maxGuests, extraGuestFee,
       amenities, rooms, rules, ownerId, photos,
       checkInTime, checkOutTime, accessInstructions, wifiName, wifiPassword,
@@ -101,6 +102,10 @@ export async function POST(req: NextRequest) {
       bathrooms: Number(bathrooms) || 1,
       basePrice: parseMoney(basePrice),
       cleaningFee: parseMoney(cleaningFee),
+      // Quanto se PAGA a diarista. Lancado no financeiro quando a faxina e
+      // concluida; zero significa "nao lancar".
+      cleaningCost: parseMoney(cleaningCost),
+      cleaningChecklist: JSON.stringify(lerModeloChecklist(cleaningChecklist)),
       commissionRate: commissionRate !== undefined ? Number(commissionRate) : 10,
       amenities: JSON.stringify(
         Array.isArray(amenities)

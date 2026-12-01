@@ -4,6 +4,7 @@ import { sendMail } from "@/lib/email";
 import { checkCronSecret } from "@/lib/cron-auth";
 import { format, subMonths } from "date-fns";
 import { ptBR } from "date-fns/locale";
+import { GUEST_INCOME_CATEGORIES } from "@/lib/reservation-finance";
 
 export async function GET(req: NextRequest) {
   try {
@@ -107,7 +108,10 @@ export async function GET(req: NextRequest) {
             where: {
               propertyId: property.id,
               type: "INCOME",
-              category: "RESERVATION_INCOME",
+              // Somava so RESERVATION_INCOME: reserva paga em parcelas
+              // aparecia no extrato do proprietario como se nada tivesse
+              // entrado, porque cada baixa de parcela e uma linha INSTALLMENT.
+              category: { in: [...GUEST_INCOME_CATEGORIES] },
               createdAt: {
                 gte: monthStart,
                 lte: monthEnd,

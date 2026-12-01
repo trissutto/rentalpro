@@ -7,8 +7,9 @@ import {
   LogIn, LogOut, Sparkles, Calendar,
   ArrowRight, ArrowUpRight, TrendingUp,
   AlertTriangle, CheckCircle2, Clock,
-  Home, DollarSign, CreditCard,
+  Home, DollarSign, CreditCard, Send, Loader2, BellRing,
 } from "lucide-react";
+import toast from "react-hot-toast";
 import { formatCurrency, formatDate, getStatusColor, getStatusLabel } from "@/lib/utils";
 import { apiRequest } from "@/hooks/useAuth";
 import { useAuthStore } from "@/hooks/useAuth";
@@ -262,6 +263,9 @@ export default function DashboardPage() {
         </motion.div>
       </div>
 
+      {/* ── COBRANÇA ────────────────────────────────────────────── */}
+      {!isOwner && <PainelCobranca />}
+
       {/* ── TERCEIRA LINHA ──────────────────────────────────────── */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
 
@@ -354,6 +358,172 @@ export default function DashboardPage() {
         )}
       </div>
     </div>
+  );
+}
+
+interface LinhaCobranca {
+  reservaId: string;
+  code: string;
+  hospede: string;
+  telefone: string | null;
+  imovel: string;
+  checkIn: string;
+  saldo: number;
+  motivo: "VENCIDA" | "A_VENCER" | "SEM_PLANO" | "PARADA";
+  dias: number;
+  parcela?: { seq: number; label: string; valor: number; vencimento: string };
+}
+
+interface ResumoCobranca {
+  vencidas: { quantidade: number; valor: number };
+  aVencer: { quantidade: number; valor: number };
+  semPlano: { quantidade: number; valor: number };
+  paradas: { quantidade: number; valor: number };
+}
+
+const MOTIVO: Record<LinhaCobranca["motivo"], { rotulo: string; cor: string }> = {
+  VENCIDA: { rotulo: "Vencida", cor: "bg-red-100 text-red-700" },
+  A_VENCER: { rotulo: "A vencer", cor: "bg-amber-100 text-amber-700" },
+  SEM_PLANO: { rotulo: "Entrada próxima", cor: "bg-blue-100 text-blue-700" },
+  PARADA: { rotulo: "Parada sem pagamento", cor: "bg-slate-100 text-slate-600" },
+};
+
+/** "há 3 dias", "hoje", "em 5 dias" — como se fala, não em número cru. */
+function prazoEmPalavras(dias: number): string {
+  if (dias === 0) return "vence hoje";
+  if (dias === 1) return "vence amanhã";
+  if (dias === -1) return "venceu ontem";
+  return dias < 0 ? `venceu há ${Math.abs(dias)} dias` : `vence em ${dias} dias`;
+}
+
+/**
+ * Cobrança no painel.
+ *
+ * As datas de vencimento já estavam guardadas em cada reserva e nenhuma tela
+ * lia: a cobrança dependia de alguém lembrar. Aqui aparece o que venceu, o que
+ * vence e a reserva que foi lançada e nunca andou.
+ *
+ * A régua automática continua mandando o lembrete de 3 dias por conta própria.
+ * O botão daqui é para quando se decide cobrar — e diz com honestidade quando
+ * o WhatsApp não está configurado e nada saiu.
+ */
+function PainelCobranca() {
+  const [linhas, setLinhas] = useState<LinhaCobranca[]>([]);
+  const [resumo, setResumo] = useState<ResumoCobranca | null>(null);
+  const [carregando, setCarregando] = useState(true);
+  const [enviando, setEnviando] = useState("");
+  const [tudo, setTudo] = useState(false);
+
+  useEffect(() => {
+    (async () => {
+      try {
+        const res = await apiRequest("/api/cobranca");
+        if (!res.ok) return;
+        const dados = await res.json();
+        setLinhas(dados.linhas ?? []);
+        setResumo(dados.resumo ?? null);
+      } finally {
+        setCarregando(false);
+      }
+    })();
+  }, []);
+
+  async function cobrar(linha: LinhaCobranca) {
+    const chave = linha.reservaId + ":" + (linha.parcela?.seq ?? "saldo");
+    setEnviando(chave);
+    try {
+      const res = await apiRequest("/api/cobranca", {
+        method: "POST",
+        body: JSON.stringify({ reservaId: linha.reservaId, ...(linha.parcela ? { seq: linha.parcela.seq } : {}) }),
+      });
+      const dados = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(dados.error || "Não foi possível enviar.");
+      toast.success(dados.simulado
+        ? "Mensagem montada, mas o WhatsApp não está configurado — nada foi enviado."
+        : `Cobrança enviada para ${linha.hospede}.`);
+    } catch (erro) {
+      toast.error(erro instanceof Error ? erro.message : "Não foi possível enviar.");
+    } finally {
+      setEnviando("");
+    }
+  }
+
+  if (carregando || !resumo) return null;
+  if (!linhas.length) return null;
+
+  const fichas = [
+    ["Vencidas", resumo.vencidas, "text-red-600"],
+    ["A vencer", resumo.aVencer, "text-amber-600"],
+    ["Entrada próxima", resumo.semPlano, "text-blue-600"],
+    ["Paradas", resumo.paradas, "text-slate-500"],
+  ] as const;
+
+  const visiveis = tudo ? linhas : linhas.slice(0, 5);
+
+  return (
+    <motion.div {...FADE_UP(0.18)} className="bg-white border border-slate-100 rounded-3xl p-6 shadow-sm mb-6">
+      <div className="flex items-center justify-between mb-4">
+        <div className="flex items-center gap-2">
+          <BellRing size={16} className="text-amber-500" />
+          <p className="text-sm font-bold text-slate-900">Cobrança</p>
+        </div>
+        <Link href="/payments" className="flex items-center gap-1 text-xs text-brand-600 font-semibold hover:underline">
+          Parcelamentos <ArrowUpRight size={12} />
+        </Link>
+      </div>
+
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-2 mb-4">
+        {fichas.filter(([, dado]) => dado.quantidade > 0).map(([nome, dado, cor]) => (
+          <div key={nome} className="rounded-2xl bg-slate-50 px-3 py-2">
+            <p className="text-[10px] uppercase tracking-wide text-slate-400">{nome}</p>
+            <p className={cn("font-bold text-sm", cor)}>{formatCurrency(dado.valor)}</p>
+            <p className="text-[10px] text-slate-400">{dado.quantidade} reserva(s)</p>
+          </div>
+        ))}
+      </div>
+
+      <div className="space-y-2">
+        {visiveis.map((linha) => {
+          const chave = linha.reservaId + ":" + (linha.parcela?.seq ?? "saldo");
+          const motivo = MOTIVO[linha.motivo];
+          return (
+            <div key={chave} className="flex flex-wrap items-center gap-2 rounded-2xl border border-slate-100 px-3 py-2">
+              <div className="flex-1 min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Link href={`/reservations/${linha.reservaId}`} className="font-semibold text-sm text-slate-900 hover:underline">
+                    {linha.hospede}
+                  </Link>
+                  <span className={cn("rounded-full px-2 py-0.5 text-[10px] font-semibold", motivo.cor)}>
+                    {motivo.rotulo}
+                  </span>
+                </div>
+                <p className="text-xs text-slate-400 truncate">
+                  {linha.code} · {linha.imovel} · {linha.parcela ? linha.parcela.label : "saldo"} {prazoEmPalavras(linha.dias)}
+                </p>
+              </div>
+              <p className="font-bold text-sm text-slate-800">
+                {formatCurrency(linha.parcela?.valor ?? linha.saldo)}
+              </p>
+              <button
+                onClick={() => cobrar(linha)}
+                disabled={!!enviando || !linha.telefone}
+                title={linha.telefone ? "Cobrar por WhatsApp" : "A reserva não tem telefone cadastrado"}
+                className="inline-flex items-center gap-1 rounded-xl bg-slate-100 px-2.5 py-1.5 text-[11px] font-semibold text-slate-600 hover:bg-slate-200 disabled:opacity-40"
+              >
+                {enviando === chave ? <Loader2 size={12} className="animate-spin" /> : <Send size={12} />}
+                Cobrar
+              </button>
+            </div>
+          );
+        })}
+      </div>
+
+      {linhas.length > 5 && (
+        <button onClick={() => setTudo(!tudo)} className="mt-3 text-xs font-semibold text-brand-600 hover:underline">
+          {tudo ? "Mostrar menos" : `Ver as outras ${linhas.length - 5}`}
+        </button>
+      )}
+    </motion.div>
   );
 }
 

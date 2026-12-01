@@ -122,6 +122,10 @@ test("sending checkout reminder does not change reservation status or close gues
   const route = load("src/app/api/cron/whatsapp/route.ts", {
     "@/lib/prisma": { prisma: { reservation: { findMany: async () => ++reads === 3 ? [row] : [], update: async data => { updates.push(data); } }, $queryRawUnsafe: async () => [] } },
     "@/lib/guest-access": { createGuestLink: () => "/synthetic?access_token=synthetic" }, "@/lib/cron-auth": { checkCronSecret: () => null },
+    // Nada e enviado: o envio devolve sucesso e o teste olha o efeito na reserva.
+    "@/lib/whatsapp": { enviarWhatsApp: async () => ({ ok: true, simulado: false }), formatCurrency: v => String(v), formatDate: d => String(d) },
+    // Os modelos reais, nao uma copia: o texto que sai e o do sistema.
+    "@/lib/message-templates": load("src/lib/message-templates.ts"),
   }, { process: { env: { WHATSAPP_API_URL: "https://synthetic.invalid", WHATSAPP_API_KEY: "synthetic", WHATSAPP_INSTANCE: "synthetic" } }, fetch: async () => ({ ok: true }) });
   assert.equal((await route.GET(request("/api/cron/whatsapp"))).status, 200);
   assert.equal(updates.length, 1); assert.deepEqual(JSON.parse(JSON.stringify(updates[0].data)), { waMsgCheckout: true });
