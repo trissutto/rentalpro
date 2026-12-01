@@ -139,6 +139,11 @@ model Reservation {
   collaboratorId         String?
   collaboratorRate       Float     @default(0)
   collaboratorCommission Float     @default(0)
+  // Pesquisa de satisfacao, enviada no check-out. A nota pertence a estadia,
+  // nao ao hospede: a mesma pessoa pode adorar uma casa e detestar outra.
+  reviewRating           Int?
+  reviewComment          String?
+  reviewedAt             DateTime?
   // Check-in online
   checkInCompleted       Boolean   @default(false)
   checkInCompletedAt     DateTime?

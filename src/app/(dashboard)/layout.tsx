@@ -44,6 +44,7 @@ const topItems: NavItem[] = [
   { href: "/reservations", icon: ClipboardList, label: "Reservas" },
   { href: "/avisos", icon: BellRing, label: "Avisos" },
   { href: "/properties", icon: Home, label: "Imóveis" },
+  { href: "/hospedes", icon: Users, label: "Hóspedes" },
 ];
 
 const groups: NavGroup[] = [
@@ -220,7 +221,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const isOwner = user?.role === "OWNER";
 
   const visibleTopItems = topItems.filter(item => {
-    if (isOwner && item.href === "/cleaning") return false;
+    if (isOwner && ["/cleaning", "/dia", "/hospedes"].includes(item.href)) return false;
     return !item.adminOnly || isAdmin;
   });
 

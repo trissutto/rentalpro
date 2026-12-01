@@ -9,6 +9,7 @@ import { createGuestAccess } from "@/lib/guest-access";
 import { AGENT_COMMISSION, calculateCollaboratorCommission, CommissionError, commissionStatus, parseCommissionRate, syncCommissionLedger } from "@/lib/commission";
 import { isGuestIncome } from "@/lib/reservation-finance";
 import { nextInstallmentDue } from "@/lib/installments";
+import { restricaoDoHospede } from "@/lib/guests";
 
 export async function GET(req: NextRequest) {
   const user = await getAuthUser(req);
@@ -127,6 +128,21 @@ export async function POST(req: NextRequest) {
     const guestAccess = createGuestAccess({ code, checkOut: stay.checkOut });
     const result = await prisma.$transaction(async tx => {
       await assertReservationAvailability(tx, { propertyId, checkIn: stay.checkIn, checkOut: stay.checkOut });
+
+      /*
+       * Hospede restrito.
+       *
+       * Quem deu problema podia reservar de novo sem nenhum aviso. Agora a
+       * reserva para por aqui e mostra o motivo registrado — mas nao e
+       * proibicao: quem atende pode decidir receber a pessoa de novo, e nesse
+       * caso confirma de proposito. A restricao serve para ninguem ser pego de
+       * surpresa, nao para substituir a decisao de quem esta na recepcao.
+       */
+      const restricao = await restricaoDoHospede(tx, { nome: guestName, telefone: guestPhone, email: guestEmail });
+      if (restricao && body.confirmarRestricao !== true) {
+        return { restrito: true as const, motivo: restricao.motivo, nome: restricao.nome };
+      }
+
       const property = await tx.property.findFirst({ where: { id: propertyId, active: true }, include: { pricingRules: { where: { active: true } } } });
       if (!property) throw new PricingError("Imóvel não encontrado", 404);
       // A staff-entered total is an explicit override; all derived amounts remain server-calculated.
@@ -163,6 +179,13 @@ export async function POST(req: NextRequest) {
       await syncCommissionLedger(tx, reservation.id, user.id);
       return { priceChanged: false as const, reservation, cleaning, cleaner, deadline };
     }, { maxWait: 5000, timeout: 15000 });
+    if ("restrito" in result) {
+      return NextResponse.json({
+        error: `${result.nome} está marcado como restrito: ${result.motivo ?? "sem motivo registrado"}. Confirme para reservar mesmo assim.`,
+        code: "GUEST_RESTRICTED",
+        motivo: result.motivo,
+      }, { status: 409 });
+    }
     if (result.priceChanged) return NextResponse.json({ error: "O preço mudou. Revise a cotação atualizada antes de confirmar.", code: "PRICE_CHANGED", quote: result.quote }, { status: 409 });
     // Notifications are outside the transaction; failures cannot turn a committed booking into a 500.
     await Promise.allSettled([

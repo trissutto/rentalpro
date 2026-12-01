@@ -124,6 +124,11 @@ const COLUNAS: DbStatement[] = [
   { label: "cleanings.photosBefore", sql: `ALTER TABLE cleanings ADD COLUMN photosBefore TEXT NOT NULL DEFAULT '[]'` },
   { label: "cleanings.checklist", sql: `ALTER TABLE cleanings ADD COLUMN checklist TEXT NOT NULL DEFAULT '[]'` },
   { label: "financial_transactions.payeeCleanerId", sql: `ALTER TABLE financial_transactions ADD COLUMN payeeCleanerId TEXT` },
+
+  // Pesquisa de satisfacao no check-out.
+  { label: "reservations.reviewRating", sql: `ALTER TABLE reservations ADD COLUMN reviewRating INTEGER` },
+  { label: "reservations.reviewComment", sql: `ALTER TABLE reservations ADD COLUMN reviewComment TEXT` },
+  { label: "reservations.reviewedAt", sql: `ALTER TABLE reservations ADD COLUMN reviewedAt DATETIME` },
 ];
 
 /** Tudo, na ordem de aplicação: tabela antes de qualquer coluna dela. */

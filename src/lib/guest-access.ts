@@ -5,6 +5,9 @@ import { prisma } from "@/lib/prisma";
 
 export const GUEST_SCOPES = [
   "reservation:read", "guests:write", "payments:write", "checkin:write", "contract:read",
+  // Pesquisa de satisfacao: emitida sozinha, sem os outros escopos. Um link
+  // que so pede uma nota nao precisa carregar permissao de pagamento.
+  "review:write",
 ] as const;
 export type GuestScope = typeof GUEST_SCOPES[number];
 type GuestReservation = { code: string; checkOut: Date | string };
@@ -34,9 +37,12 @@ export function createGuestAccess(reservation: GuestReservation, scopes: readonl
   return { accessToken: `${payload}.${signature}`, accessExpiresAt: new Date(claims.exp * 1000).toISOString() };
 }
 
-export function createGuestLink(reservation: GuestReservation, path: string, baseUrl?: string) {
+export function createGuestLink(reservation: GuestReservation, path: string, baseUrl?: string, scopes?: readonly GuestScope[]) {
   if (!path.startsWith("/") || path.startsWith("//")) throw new Error("Caminho de hóspede inválido");
-  const { accessToken } = createGuestAccess(reservation);
+  // Sem escopos informados, o link leva todos — e e assim que os links de
+  // check-in e de pagamento sempre funcionaram. Quem precisa de menos pede
+  // menos: a pesquisa de satisfacao, por exemplo.
+  const { accessToken } = createGuestAccess(reservation, scopes ?? GUEST_SCOPES);
   const url = new URL(path, baseUrl || "https://guest-link.invalid");
   url.searchParams.set("access_token", accessToken);
   return baseUrl ? url.toString() : `${url.pathname}${url.search}${url.hash}`;

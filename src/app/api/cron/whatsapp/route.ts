@@ -127,9 +127,9 @@ export async function GET(req: NextRequest) {
       hospede: r.guestName,
       imovel: r.property.name,
       horaCheckout: r.property.checkOutTime || "12:00",
-      // linkPesquisa fica vazio até a pesquisa de satisfação existir com escopo
-      // próprio: um link de hóspede carrega todos os escopos, e não se manda
-      // permissão de pagamento numa mensagem que só pede uma nota.
+      // A pesquisa vai com escopo próprio e mais nenhum: um link que só pede
+      // uma nota não precisa carregar permissão de pagamento nem de check-in.
+      linkPesquisa: `👉 ${createGuestLink(r, `/avaliar/${r.code}`, baseUrl, ["review:write"])}`,
     });
     if (ok) {
       await prisma.reservation.update({ where: { id: r.id }, data: { waMsgCheckout: true } });

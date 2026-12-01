@@ -5,6 +5,7 @@ import { calculateReservationQuote, parseReservationStay, PricingError, roundMon
 import { assertReservationAvailability, reservationMutationError, RESERVATION_HOLD_MS } from "@/lib/reservation-availability";
 import { createGuestAccess, PRIVATE_GUEST_HEADERS } from "@/lib/guest-access";
 import { GET as getGuestReservation } from "./[code]/route";
+import { restricaoDoHospede } from "@/lib/guests";
 
 export async function GET(req: NextRequest) {
   const code = new URL(req.url).searchParams.get("code");
@@ -31,6 +32,17 @@ export async function POST(req: NextRequest) {
     const access = createGuestAccess({ code, checkOut: stay.checkOut });
     const result = await prisma.$transaction(async tx => {
       await assertReservationAvailability(tx, { propertyId, checkIn: stay.checkIn, checkOut: stay.checkOut });
+
+      /*
+       * Hospede restrito nao fecha reserva sozinho pelo site.
+       *
+       * A mensagem NAO diz que a pessoa esta marcada, nem o motivo: isso e
+       * registro interno, e devolve-lo numa rota publica contaria a ela — e a
+       * qualquer um que teste telefones — o que a casa anotou. Pede contato,
+       * que e o caminho certo para a administracao decidir.
+       */
+      const restricao = await restricaoDoHospede(tx, { nome: guestName, telefone: guestPhone, email: guestEmail });
+      if (restricao) return { bloqueado: true as const };
       const property = await tx.property.findFirst({ where: { id: propertyId, active: true }, include: { pricingRules: { where: { active: true } } } });
       if (!property) throw new PricingError("Imóvel não encontrado", 404);
       const quote = calculateReservationQuote(property, stay.checkIn, stay.checkOut, guestCount);
@@ -57,6 +69,11 @@ export async function POST(req: NextRequest) {
       } });
       return { priceChanged: false as const, reservation, quote };
     }, { maxWait: 5000, timeout: 15000 });
+    if ("bloqueado" in result) {
+      return NextResponse.json({
+        error: "Não foi possível concluir a reserva pelo site. Fale com a administração para seguir com esta data.",
+      }, { status: 409, headers: { "Cache-Control": "private, no-store" } });
+    }
     if (result.priceChanged) return NextResponse.json({ error: "A cotação mudou. Confira o novo valor antes de confirmar.", code: "PRICE_CHANGED", quote: result.quote }, { status: 409 });
     const { reservation, quote } = result;
     return NextResponse.json({ reservation: {
