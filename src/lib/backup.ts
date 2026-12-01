@@ -193,6 +193,15 @@ export async function backupAutomatico(
     try {
       // Tentativa antes de sucesso, de propósito: é a tentativa que custa
       // disco e tempo, e é só ela que não depende de a cópia ter dado certo.
+      const marcarTentativa = async () => {
+        const marca = JSON.stringify({ em: agora.toISOString() });
+        await tx.setting.upsert({
+          where: { key: CHAVE_ULTIMA_TENTATIVA },
+          create: { key: CHAVE_ULTIMA_TENTATIVA, value: marca },
+          update: { value: marca },
+        });
+      };
+
       const tentativa = await tx.setting.findUnique({ where: { key: CHAVE_ULTIMA_TENTATIVA } });
       if (tentativa?.value) {
         let quando = NaN;
@@ -201,9 +210,17 @@ export async function backupAutomatico(
         } catch {
           quando = NaN;
         }
-        if (Number.isFinite(quando) && agora.getTime() - quando < MINUTOS_PARA_RETENTAR * 60_000) {
+        if (!Number.isFinite(quando)) {
+          // Marca ilegível: conta como tentativa de agora (não dá para saber
+          // quando foi a última), mas é REESCRITA aqui — senão ficaria
+          // ilegível para sempre e a cópia nunca mais aconteceria.
+          await marcarTentativa();
           return null;
         }
+        // Marca no futuro não pode travar a cópia sem fim: só pode vir do
+        // relógio do servidor andar para trás, e esperar por ele é esperar
+        // sem fim. Por isso a distância, não a diferença com sinal.
+        if (Math.abs(agora.getTime() - quando) < MINUTOS_PARA_RETENTAR * 60_000) return null;
       }
 
       const estado = await estadoDoBackup(tx, agora);
@@ -236,12 +253,7 @@ export async function backupAutomatico(
       }
 
       try {
-        const marca = JSON.stringify({ em: agora.toISOString() });
-        await tx.setting.upsert({
-          where: { key: CHAVE_ULTIMA_TENTATIVA },
-          create: { key: CHAVE_ULTIMA_TENTATIVA, value: marca },
-          update: { value: marca },
-        });
+        await marcarTentativa();
         const resultado = await fazerBackup(tx, agora);
         // Toda cópia aparece na auditoria, venha da rotina ou do uso: um
         // backup que ninguém vê acontecer não serve de prova de nada.

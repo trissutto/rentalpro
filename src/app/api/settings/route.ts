@@ -3,7 +3,35 @@ import { prisma } from "@/lib/prisma";
 import { getAuthUser } from "@/lib/auth";
 
 const INTERNAL_PREFIXES = ["payment-attempt:", "payment-receipt:", "payment-binding:"];
-const isInternalKey = (key: string) => INTERNAL_PREFIXES.some(prefix => key.startsWith(prefix));
+
+/**
+ * Estado interno do sistema que mora na tabela de configuração mas NÃO é
+ * configuração: cada uma destas chaves tem a sua própria porta, com validação
+ * e registro na auditoria.
+ *
+ * Esta porta aqui é genérica — grava qualquer chave com qualquer texto e não
+ * registra nada. Sem esta lista, um administrador podia mover o fechamento
+ * contábil por ela e passar por cima da recusa de fechar período futuro e do
+ * registro de quem fechou o quê; podia reescrever a data da última cópia e
+ * fazer o painel dizer que o backup está em dia sem existir backup; e podia
+ * trocar a lista de despesas recorrentes sem a validação de valor e dia.
+ *
+ * Não é escalada de privilégio: quem chega aqui já é administrador. É perda de
+ * rastro, que é o que a auditoria existe para evitar — inclusive do próprio
+ * administrador, que é quem mais precisa poder provar o que fez.
+ */
+const INTERNAL_KEYS = new Set([
+  "financeiro_fechado_ate",   // /api/fechamento
+  "despesas_recorrentes",     // /api/despesas-recorrentes
+  "message_templates",        // /api/settings/templates
+  "backup_ultimo",            // /api/cron/backup
+  "backup_ultima_falha",
+  "backup_ultima_tentativa",
+  "backup_em_andamento",
+]);
+
+const isInternalKey = (key: string) =>
+  INTERNAL_KEYS.has(key) || INTERNAL_PREFIXES.some(prefix => key.startsWith(prefix));
 
 export async function GET(req: NextRequest) {
   const user = await getAuthUser(req);

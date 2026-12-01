@@ -68,6 +68,7 @@ async function harness(t) {
   const recorrentes = load("src/app/api/despesas-recorrentes/route.ts");
   const conciliacao = load("src/app/api/conciliacao/route.ts");
   const painel = load("src/app/api/dashboard/route.ts");
+  const config = load("src/app/api/settings/route.ts");
 
   return {
     prisma, load, databasePath: db.databasePath, cronSecret,
@@ -118,6 +119,14 @@ async function harness(t) {
     /** Abre o painel. A copia que ele dispara sai sem `await`, de proposito. */
     async abrirPainel() {
       return { res: await painel.GET(pedido("/api/dashboard")) };
+    },
+    async gravarConfig(key, value) {
+      const res = await config.POST(pedido("/api/settings", { key, value }, "POST"));
+      return { res, body: await res.json() };
+    },
+    async lerConfig() {
+      const res = await config.GET(pedido("/api/settings"));
+      return { res, body: await res.json() };
     },
   };
 }
@@ -365,6 +374,29 @@ test("falha não vira laço: a espera conta a tentativa, não o sucesso", async 
   assert.equal(tentativas, 2);
 });
 
+test("marca de tentativa estragada se conserta, e marca no futuro não trava para sempre", async t => {
+  const h = await harness(t);
+  const lib = h.load("src/lib/backup.ts");
+  t.after(() => fs.rmSync(lib.pastaDeBackups(), { recursive: true, force: true }));
+
+  // Texto que não é JSON: não dá para saber quando foi a última tentativa.
+  await h.prisma.setting.create({ data: { key: lib.CHAVE_ULTIMA_TENTATIVA, value: "lixo" } });
+  assert.equal(await lib.backupAutomatico(h.prisma), null, "no escuro, não copia");
+
+  const consertada = await h.prisma.setting.findUnique({ where: { key: lib.CHAVE_ULTIMA_TENTATIVA } });
+  assert.doesNotThrow(() => JSON.parse(consertada.value),
+    "a marca é reescrita: ilegível para sempre seria cópia nunca mais");
+
+  // Relógio do servidor andou para trás e a marca ficou no futuro. Esperar por
+  // ele seria esperar sem fim.
+  const futuro = new Date(Date.now() + 10 * 86_400_000).toISOString();
+  await h.prisma.setting.update({
+    where: { key: lib.CHAVE_ULTIMA_TENTATIVA },
+    data: { value: JSON.stringify({ em: futuro }) },
+  });
+  assert.equal((await lib.backupAutomatico(h.prisma))?.ok, true);
+});
+
 test("a cópia automática aparece na auditoria, igual à da rotina", async t => {
   const h = await harness(t);
   const lib = h.load("src/lib/backup.ts");
@@ -409,6 +441,52 @@ test("só a visita do administrador dispara a cópia pelo painel", async t => {
   assert.equal(
     fs.readdirSync(lib.pastaDeBackups()).filter(n => /^rentalpro-.+\.db$/.test(n)).length, 1,
   );
+});
+
+/* ───── a porta genérica de configuração não é porta dos fundos ───── */
+
+test("a configuração genérica não grava o estado interno do sistema", async t => {
+  const h = await harness(t);
+
+  // Cada uma destas tem a sua própria porta, com validação e auditoria. Esta
+  // aqui grava qualquer texto e não registra nada: por ela, um administrador
+  // movia o fechamento contábil sem passar pela recusa de fechar período
+  // futuro nem deixar na auditoria quem fechou o quê, e fazia o painel dizer
+  // que o backup está em dia sem existir backup nenhum.
+  const internas = [
+    ["financeiro_fechado_ate", "2099-12-31"],
+    ["despesas_recorrentes", "[]"],
+    ["message_templates", "{}"],
+    ["backup_ultimo", JSON.stringify({ em: new Date().toISOString(), arquivo: "mentira.db", bytes: 1 })],
+    ["backup_ultima_falha", "{}"],
+    ["backup_ultima_tentativa", "{}"],
+    ["backup_em_andamento", "{}"],
+  ];
+
+  for (const [chave, valor] of internas) {
+    const r = await h.gravarConfig(chave, valor);
+    assert.equal(r.res.status, 400, `${chave} não se grava pela porta genérica`);
+    assert.equal(await h.prisma.setting.count({ where: { key: chave } }), 0, `${chave} não foi gravada`);
+  }
+
+  // E o que é configuração de verdade continua gravando.
+  const boa = await h.gravarConfig("whatsapp_number", "13999990000");
+  assert.equal(boa.res.status, 200);
+  const gravada = await h.prisma.setting.findUnique({ where: { key: "whatsapp_number" } });
+  assert.equal(gravada.value, "13999990000");
+});
+
+test("o estado interno também não aparece na tela de configuração", async t => {
+  const h = await harness(t);
+  const { CHAVE_FECHAMENTO } = h.load("src/lib/fechamento.ts");
+
+  await h.prisma.setting.create({ data: { key: CHAVE_FECHAMENTO, value: "2026-03-31" } });
+  await h.prisma.setting.create({ data: { key: "whatsapp_number", value: "13999990000" } });
+
+  const { body } = await h.lerConfig();
+  assert.equal(body.settings.whatsapp_number, "13999990000");
+  assert.equal(CHAVE_FECHAMENTO in body.settings, false,
+    "mostrar estado interno como se fosse campo editável convida a editar");
 });
 
 /* ───────────────── despesas recorrentes (b5) ───────────────── */
