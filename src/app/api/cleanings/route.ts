@@ -38,7 +38,9 @@ export async function GET(req: NextRequest) {
   const cleanings = await prisma.cleaning.findMany({
     where,
     include: {
-      property: { select: { id: true, name: true, address: true, city: true } },
+      // cleaningChecklist vem junto: e o modelo que a tela copia para a
+      // conferencia de cada faxina.
+      property: { select: { id: true, name: true, address: true, city: true, cleaningChecklist: true } },
       cleaner: { select: { id: true, name: true, phone: true } },
       reservation: { select: { id: true, guestName: true, checkOut: true, notes: true } },
     },

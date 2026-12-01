@@ -242,7 +242,12 @@ export async function pagarRepasses(
 
   // Baixar um repasse com data dentro de mes fechado mudaria um relatorio ja
   // entregue. A trava fica aqui, no caminho unico de baixa, e nao em cada rota.
-  await assertAberto(tx, { paidAt: input.paidAt ?? null, createdAt: null }, "registrar este pagamento");
+  // A data EFETIVA do pagamento, nunca null: omitir `paidAt` significa pagar
+  // hoje, e um null aqui faria `dataDeCompetencia` devolver nada e a trava
+  // passar batido. Travar pelo vencimento do lancamento seria outra coisa, e
+  // errada: impediria para sempre de quitar uma obrigacao antiga depois de
+  // fechar o mes dela.
+  await assertAberto(tx, { paidAt: input.paidAt ?? new Date(), createdAt: null }, "registrar este pagamento");
 
   const quando = input.paidAt ?? new Date();
   const nota = input.notes?.trim().slice(0, 500);

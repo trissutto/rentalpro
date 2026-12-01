@@ -10,7 +10,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { motion } from "framer-motion";
-import { AlertTriangle, Bell, CheckCheck, KeyRound, Loader2, ShieldAlert } from "lucide-react";
+import { AlertTriangle, Bell, CheckCheck, KeyRound, Loader2, ShieldAlert, Sparkles } from "lucide-react";
 import Link from "next/link";
 import toast from "react-hot-toast";
 import { apiRequest } from "@/hooks/useAuth";
@@ -29,6 +29,7 @@ interface Aviso {
 const TIPO: Record<string, { rotulo: string; icone: React.ElementType; cor: string }> = {
   PAYMENT_REVIEW: { rotulo: "Pagamento a conferir", icone: AlertTriangle, cor: "bg-amber-100 text-amber-700" },
   ADMIN_RECOVERY: { rotulo: "Acesso recuperado", icone: KeyRound, cor: "bg-rose-100 text-rose-700" },
+  CLEANING_UNASSIGNED: { rotulo: "Faxina sem diarista", icone: Sparkles, cor: "bg-cyan-100 text-cyan-700" },
 };
 const PADRAO = { rotulo: "Aviso", icone: ShieldAlert, cor: "bg-slate-100 text-slate-600" };
 

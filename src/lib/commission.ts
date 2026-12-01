@@ -172,7 +172,8 @@ export async function payCommission(
 
   // Mesma trava do repasse: comissao com data em mes fechado mexeria num
   // relatorio ja entregue.
-  await assertAberto(tx, { paidAt: input.paidAt ?? null, createdAt: null }, "registrar esta comissao");
+  // A data EFETIVA, nunca null — ver a explicacao em lib/repasse.ts.
+  await assertAberto(tx, { paidAt: input.paidAt ?? new Date(), createdAt: null }, "registrar esta comissao");
 
   const note = input.notes?.trim().slice(0, 500);
   const marca = devida ? "" : " — ADIANTAMENTO (hóspede ainda não quitou)";

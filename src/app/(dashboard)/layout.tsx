@@ -54,6 +54,7 @@ const groups: NavGroup[] = [
     icon: Sparkles,
     items: [
       { href: "/cleaning", icon: Sparkles, label: "Limpeza" },
+      { href: "/semana", icon: CalendarCheck, label: "Semana da equipe" },
       { href: "/promotions", icon: Megaphone, label: "Promoções", adminOnly: true },
     ],
   },

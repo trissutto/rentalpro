@@ -92,9 +92,21 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     }
     if (Object.keys(data).length === 0) return NextResponse.json({ error: "Nada para atualizar" }, { status: 400 });
 
-    // Mes conferido nao se altera: o relatorio ja foi entregue, e mexer agora
-    // faz o de hoje discordar do que o proprietario tem na mao.
+    /*
+     * Mes conferido nao se altera, nos DOIS sentidos.
+     *
+     * A primeira checagem olha o lancamento como esta: nao se mexe no que ja
+     * foi para o relatorio. A segunda olha como ele FICARIA: sem ela, daria
+     * para antedatar um pagamento para dentro do mes fechado — pegar uma linha
+     * de dezembro e marcar paidAt em marco — que e exatamente o que a trava
+     * existe para impedir.
+     */
     await assertAberto(prisma, current, "corrigir este lancamento");
+    await assertAberto(prisma, {
+      paidAt: (data.paidAt as Date | null | undefined) ?? current.paidAt,
+      dueDate: (data.dueDate as Date | null | undefined) ?? current.dueDate,
+      createdAt: current.createdAt,
+    }, "lancar com esta data");
 
     const transaction = await prisma.financialTransaction.update({ where: { id: params.id }, data });
 

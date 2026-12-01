@@ -14,17 +14,32 @@ export interface FotoInventario {
   at: string;
 }
 
-/** Lê o campo JSON do banco sem derrubar a tela se vier algo inesperado. */
+/**
+ * Lê a lista de fotos sem derrubar a tela se vier algo inesperado.
+ *
+ * Aceita as duas formas que aparecem na prática: o campo JSON como está no
+ * banco e a lista já pronta, que é o que uma tela manda no corpo do pedido.
+ * Antes só aceitava string, e um array chegava como lista vazia — a foto era
+ * engolida em silêncio, sem erro nenhum.
+ */
 export function lerFotos(raw: unknown): FotoInventario[] {
+  if (Array.isArray(raw)) return filtrarFotos(raw);
   if (typeof raw !== "string" || !raw) return [];
   try {
     const lista = JSON.parse(raw);
     if (!Array.isArray(lista)) return [];
-    return lista.filter(
-      (f): f is FotoInventario =>
-        !!f && typeof f.url === "string" && typeof f.thumb === "string" && typeof f.at === "string"
-    );
+    return filtrarFotos(lista);
   } catch {
     return [];
   }
+}
+
+function filtrarFotos(lista: unknown[]): FotoInventario[] {
+  return lista.filter((candidato): candidato is FotoInventario => {
+    const foto = candidato as Partial<FotoInventario> | null;
+    return !!foto
+      && typeof foto.url === "string"
+      && typeof foto.thumb === "string"
+      && typeof foto.at === "string";
+  });
 }

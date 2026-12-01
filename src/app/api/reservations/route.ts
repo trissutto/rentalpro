@@ -160,6 +160,14 @@ export async function POST(req: NextRequest) {
         status: "CONFIRMED", source, notes: notes || null, createdById: user.id,
         collaboratorId: collaborator?.id ?? null, collaboratorRate, collaboratorCommission,
       }, include: { property: true } });
+      /*
+       * Diarista escolhida pela regiao.
+       *
+       * Se nenhuma bate com a cidade do imovel, a faxina nasce sem ninguem
+       * designado — e ninguem era avisado. A reserva segue (nao se recusa
+       * locacao por falta de diarista), mas fica um aviso interno: senao a
+       * descoberta acontece no dia do check-out, com a casa suja.
+       */
       const cleaner = await tx.cleaner.findFirst({ where: { active: true, region: { contains: property.city } } });
       const deadline = new Date(stay.checkOut.getTime() + 4 * 3600000);
       const cleaning = await tx.cleaning.create({ data: {
@@ -174,6 +182,15 @@ export async function POST(req: NextRequest) {
         description: "Repasse proprietário - " + property.name, amount: quote.ownerAmount,
         dueDate: new Date(stay.checkOut.getTime() + 72 * 3600000), createdById: user.id,
       } });
+      if (!cleaner) {
+        await tx.notification.create({ data: {
+          type: "CLEANING_UNASSIGNED",
+          title: "Faxina sem diarista",
+          message: `A limpeza de ${property.name} em ${stay.checkOut.toISOString().slice(0, 10)} `
+            + `ficou sem diarista: nenhuma ativa atende ${property.city}.`,
+          data: JSON.stringify({ reservationId: reservation.id, cleaningId: cleaning.id, city: property.city }),
+        } });
+      }
       // Reserva nasce sem pagamento integral, logo a comissao fica apenas prevista.
       // A chamada mantem o razao alinhado caso o estado inicial mude no futuro.
       await syncCommissionLedger(tx, reservation.id, user.id);

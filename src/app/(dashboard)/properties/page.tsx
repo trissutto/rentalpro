@@ -215,6 +215,8 @@ interface Property {
   bathrooms: number;
   basePrice: number | string;
   cleaningFee: number | string;
+  cleaningCost?: number | string;
+  cleaningChecklist?: string;
   commissionRate: number | string;
   amenities: string[] | string;
   rooms: string[] | string;
@@ -605,6 +607,16 @@ function PropertyModal({ property, owners, onClose, onSaved }: {
     bathrooms: property?.bathrooms ?? 1,
     basePrice: String(property?.basePrice ?? ""),
     cleaningFee: String(property?.cleaningFee ?? ""),
+    cleaningCost: String(property?.cleaningCost ?? ""),
+    cleaningChecklist: (() => {
+      // O modelo chega como JSON; na tela e uma linha por item.
+      try {
+        const lista = JSON.parse(String(property?.cleaningChecklist ?? "[]"));
+        return Array.isArray(lista) ? lista.join("\n") : "";
+      } catch {
+        return "";
+      }
+    })(),
     commissionRate: String(property?.commissionRate ?? "10"),
     idealGuests: String((property as unknown as Record<string, number>)?.idealGuests ?? "2"),
     maxGuests: String((property as unknown as Record<string, number>)?.maxGuests ?? "6"),
@@ -640,6 +652,9 @@ function PropertyModal({ property, owners, onClose, onSaved }: {
         bathrooms: Number(form.bathrooms),
         basePrice: Number(form.basePrice),
         cleaningFee: Number(form.cleaningFee),
+        cleaningCost: Number(form.cleaningCost || 0),
+        // Uma linha por item; o servidor valida, tira repetido e limita.
+        cleaningChecklist: form.cleaningChecklist.split("\n"),
         commissionRate: Number(form.commissionRate),
         idealGuests: Number(form.idealGuests),
         maxGuests: Number(form.maxGuests),
@@ -780,9 +795,41 @@ function PropertyModal({ property, owners, onClose, onSaved }: {
               <input type="number" className="input-base" min={0} step="0.01" placeholder="350.00" value={form.basePrice} onChange={(e) => set("basePrice", e.target.value)} required />
             </div>
             <div>
-              <label className="block text-sm font-medium text-slate-700 mb-1.5">Taxa limpeza (R$)</label>
+              <label className="block text-sm font-medium text-slate-700 mb-1.5">
+                Taxa limpeza (R$)
+                <span className="ml-1 text-xs text-slate-400 font-normal">cobrada do hóspede</span>
+              </label>
               <input type="number" className="input-base" min={0} step="0.01" placeholder="80.00" value={form.cleaningFee} onChange={(e) => set("cleaningFee", e.target.value)} />
             </div>
+          </div>
+
+          <div>
+            <label className="block text-sm font-medium text-slate-700 mb-1.5">
+              Custo da limpeza (R$)
+              <span className="ml-2 text-xs text-slate-400 font-normal">
+                quanto se PAGA à diarista — não é a taxa cobrada do hóspede
+              </span>
+            </label>
+            <input type="number" className="input-base" min={0} step="0.01" placeholder="120.00"
+              value={form.cleaningCost} onChange={(e) => set("cleaningCost", e.target.value)} />
+            <p className="text-xs text-slate-400 mt-1">
+              Lançado como despesa quando a faxina é concluída. Em zero, nada é lançado — e o resultado do mês
+              sai melhor do que foi.
+            </p>
+          </div>
+
+          <div>
+            <label className="block text-sm font-medium text-slate-700 mb-1.5">
+              Conferência da limpeza
+              <span className="ml-2 text-xs text-slate-400 font-normal">um item por linha</span>
+            </label>
+            <textarea className="input-base resize-y" rows={4}
+              placeholder={"Trocar roupa de cama\nLimpar geladeira\nConferir churrasqueira\nRepor papel e sabonete"}
+              value={form.cleaningChecklist} onChange={(e) => set("cleaningChecklist", e.target.value)} />
+            <p className="text-xs text-slate-400 mt-1">
+              Esta lista é copiada para cada faxina deste imóvel, para a diarista marcar item a item.
+              Mudar aqui vale para as próximas; o que já foi conferido não muda.
+            </p>
           </div>
 
           <div>
