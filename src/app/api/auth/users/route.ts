@@ -32,23 +32,43 @@ export async function POST(req: NextRequest) {
     // Taxa de comissao do colaborador sobre (total da reserva - limpeza).
     const commissionRate = body.commissionRate === undefined || body.commissionRate === "" ? 0 : parseCommissionRate(body.commissionRate);
 
+    const emailNorm = String(email).trim().toLowerCase();
     const hashed = await hashPassword(password);
+    const dados = {
+      name,
+      password: hashed,
+      role,
+      phone,
+      specialty: role === "TEAM" ? specialty || "Outros" : null,
+      commissionRate,
+    };
+    const selecao = { id: true, name: true, email: true, role: true, specialty: true, commissionRate: true };
+
+    // Excluir usuario so desativa (active: false) e a lista mostra apenas os
+    // ativos. Sem isto, recadastrar alguem excluido batia no email unico e
+    // dava erro sem o usuario aparecer em lugar nenhum.
+    const existente = await prisma.user.findUnique({ where: { email: emailNorm }, select: { id: true, active: true } });
+    if (existente?.active) {
+      return NextResponse.json({ error: "Este e-mail já pertence a um usuário ativo." }, { status: 409 });
+    }
+    if (existente) {
+      const reativado = await prisma.user.update({
+        where: { id: existente.id },
+        data: { ...dados, active: true },
+        select: selecao,
+      });
+      return NextResponse.json({ user: reativado, reativado: true }, { status: 201 });
+    }
+
     const newUser = await prisma.user.create({
-      data: {
-        name,
-        email: email.toLowerCase(),
-        password: hashed,
-        role,
-        phone,
-        specialty: role === "TEAM" ? specialty || "Outros" : null,
-        commissionRate,
-      },
-      select: { id: true, name: true, email: true, role: true, specialty: true, commissionRate: true },
+      data: { ...dados, email: emailNorm },
+      select: selecao,
     });
 
     return NextResponse.json({ user: newUser }, { status: 201 });
   } catch (error) {
     if (error instanceof CommissionError) return NextResponse.json({ error: error.message }, { status: error.status });
-    return NextResponse.json({ error: "Erro ao criar usuário (e-mail já cadastrado?)" }, { status: 500 });
+    console.error("[POST /api/auth/users]", error);
+    return NextResponse.json({ error: "Erro ao criar usuário. Tente novamente." }, { status: 500 });
   }
 }
